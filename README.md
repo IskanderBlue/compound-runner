@@ -15,3 +15,29 @@ Agent-agnostic unattended automation runner with safety guardrails.
 - Start Codex through launcher: `.\scripts\compound\start-codex.ps1`
 - This prepends `scripts/compound/shims` on `PATH` so `git`/`gh`/`pip`/`python`/`py` route through `safe-runner`.
 - Task soft-block preapprovals are loaded from `tasks/current-task.md`.
+
+## Blocked Commands
+### Hard-blocked
+- `git push ... main` and refspec variants that target `main` (`:main`, `HEAD:main`, `*:main`)
+- `git push --force`
+- `git push --force-with-lease`
+- `git reset --hard`
+- `git clean -fd` / `git clean -fdx`
+- `gh pr merge ...`
+- `gh api repos/*/pulls/*/merge`
+- `gh api graphql` merge mutations (`mergePullRequest`, `enablePullRequestAutoMerge`)
+- `git branch -D main`
+- `rm -rf /`, `rm -rf ~`, `rm -rf .`
+- `curl ... | bash` / `curl ... | sh`
+- recursive permission broadening (`chmod -R ...`, `icacls ... /grant *:F`)
+- SQL destructive patterns containing `DROP DATABASE` or `DROP SCHEMA`
+
+### Soft-blocked (require explicit task preapproval in `allowed_commands`)
+- `pip install ...`
+- `pip uninstall ...`
+- `python -m pip install ...`
+- `python -m pip uninstall ...`
+- `python manage.py makemigrations ...`
+- `rm -rf <non-ephemeral-path>`
+- `git stash drop`
+- `git branch -D <non-main-branch>`
