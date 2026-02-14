@@ -27,6 +27,9 @@ if (-not (Test-Path $taskMd)) {
 
 Update this file before unattended runs.
 
+# Optional: set automation branch for this run.
+# run_branch: automation/example-task
+
 ```allowed_commands
 # One explicit argv template per line for approved soft-block commands.
 ```
@@ -45,6 +48,36 @@ $env:REAL_GIT = $realGit
 $env:REAL_GH = $realGh
 $env:REAL_PY = $realPy
 $env:PATH = "$shimDir;$env:PATH"
+
+# Optional task-defined branch selection.
+$taskContent = Get-Content -Path $taskMd -Raw
+$branchMatches = [regex]::Matches($taskContent, '(?im)^\s*(run_branch|branch)\s*:\s*([A-Za-z0-9._/-]+)\s*$')
+if ($branchMatches.Count -gt 1) {
+    throw "Task file has multiple run_branch/branch entries; expected at most one."
+}
+if ($branchMatches.Count -eq 1) {
+    $requestedBranch = $branchMatches[0].Groups[2].Value
+    if ($requestedBranch -in @("main", "master")) {
+        throw "Task run_branch cannot be main/master."
+    }
+    if ($requestedBranch.StartsWith("-") -or $requestedBranch.EndsWith("/") -or $requestedBranch.Contains("..") -or $requestedBranch.Contains("@{")) {
+        throw "Task run_branch value is invalid: $requestedBranch"
+    }
+
+    $currentBranch = (& $realGit -C $repoRoot rev-parse --abbrev-ref HEAD).Trim()
+    if ($currentBranch -ne $requestedBranch) {
+        & $realGit -C $repoRoot show-ref --verify --quiet "refs/heads/$requestedBranch"
+        if ($LASTEXITCODE -eq 0) {
+            & $realGit -C $repoRoot switch $requestedBranch
+        }
+        else {
+            & $realGit -C $repoRoot switch -c $requestedBranch
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to switch/create task run_branch: $requestedBranch"
+        }
+    }
+}
 
 $defaultArgs = @("-C", $repoRoot, "-s", "workspace-write", "-a", "never")
 if ($CodexArgs.Count -gt 0) {

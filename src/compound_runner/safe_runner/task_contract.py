@@ -14,6 +14,10 @@ CODE_FENCE_PATTERN = re.compile(
 )
 
 FORBIDDEN_TEMPLATE_TOKENS = {"*", "?", "[", "]", "|", "&&", "||", ";", ">", "<", "`"}
+RUN_BRANCH_PATTERN = re.compile(
+    r"^\s*(?:run_branch|branch)\s*:\s*(?P<branch>[A-Za-z0-9._/-]+)\s*$",
+    re.MULTILINE,
+)
 
 
 class TaskContractError(ValueError):
@@ -79,3 +83,30 @@ def load_allowed_command_templates(task_md_path: Path) -> list[tuple[str, ...]]:
     markdown = task_md_path.read_text(encoding="utf-8")
     templates = parse_allowed_commands_block(markdown)
     return [template.argv for template in templates]
+
+
+def parse_requested_run_branch(markdown: str) -> str | None:
+    """Parse optional run branch from task markdown.
+
+    Accepted keys: `run_branch:` or `branch:`.
+    """
+
+    matches = list(RUN_BRANCH_PATTERN.finditer(markdown))
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise TaskContractError("Multiple run_branch/branch entries found; at most one allowed")
+
+    branch = matches[0].group("branch")
+    if branch in {"main", "master"}:
+        raise TaskContractError("run_branch cannot target protected primary branch")
+    if branch.startswith("-") or branch.endswith("/") or ".." in branch or "@{" in branch:
+        raise TaskContractError(f"Invalid run_branch value: {branch!r}")
+    return branch
+
+
+def load_requested_run_branch(task_md_path: Path) -> str | None:
+    """Load optional run branch from task markdown contract file."""
+
+    markdown = task_md_path.read_text(encoding="utf-8")
+    return parse_requested_run_branch(markdown)
