@@ -39,6 +39,15 @@ Agent-agnostic unattended automation runner with safety guardrails.
   - `0` when no conflicts are detected
   - `2` when one or more proposals need human review
 
+## PR Metadata Bridge
+- Generate a minimal, non-sensitive public PR body from run metadata:
+  - `python .\scripts\compound\build-pr-metadata --run-id run_20260214T050000Z_ab12cd34 --gate-results C:\path\to\private-logs-repo\logs\compound\YYYY-MM-DD\run_20260214T050000Z_ab12cd34\gate-results.json --repo-url https://github.com/org/repo --commit-sha <sha1> --commit-sha <sha2> --output .\tmp\pr-body.md`
+- Output includes only:
+  - `run_id`
+  - gate summary pass/fail fields
+  - commit SHA links
+- Output excludes raw logs/transcripts/artifacts by design.
+
 ## Safe-Runner Enforced Codex Launch
 - Start Codex through launcher: `.\scripts\compound\start-codex.ps1`
 - This prepends `scripts/compound/shims` on `PATH` so `git`/`gh`/`pip`/`python`/`py` route through `safe-runner`.
