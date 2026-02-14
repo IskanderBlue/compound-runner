@@ -1,0 +1,20 @@
+{
+  "gates": [
+    {
+      "name": "ruff",
+      "command": "ruff check .",
+      "required": true
+    },
+    {
+      "name": "pytest",
+      "command": "pytest",
+      "required": true
+    }
+  ],
+  "limits": {
+    "max_files_changed": 30,
+    "max_loc_delta": 800,
+    "max_new_files": 10,
+    "max_single_file_loc_change": 300
+  }
+}

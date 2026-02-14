@@ -11,6 +11,17 @@ Agent-agnostic unattended automation runner with safety guardrails.
 ## Test Runner
 - PowerShell: `.\scripts\test.ps1`
 
+## Quality Gates
+- Config lives at `config/quality-gates.json` with:
+  - `gates`: list of `{ "name", "command", "required" }`
+  - `limits`: execution caps (`max_files_changed`, `max_loc_delta`, `max_new_files`, `max_single_file_loc_change`)
+- Run via wrapper:
+  - `python .\scripts\compound\quality-gates --config .\config\quality-gates.json --summary-path C:\path\to\logs-repo\logs\compound\YYYY-MM-DD\gate-results.json`
+- Exit code:
+  - `0` when all required gates pass and all limits pass
+  - `2` when any required gate fails or any limit is exceeded
+- `gate-results.json` is machine-readable and includes gate outcomes, diff metrics, limit failures, and `pr_allowed`.
+
 ## Safe-Runner Enforced Codex Launch
 - Start Codex through launcher: `.\scripts\compound\start-codex.ps1`
 - This prepends `scripts/compound/shims` on `PATH` so `git`/`gh`/`pip`/`python`/`py` route through `safe-runner`.
