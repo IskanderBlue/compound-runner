@@ -19,6 +19,7 @@
   build-pr-metadata = "compound_runner.pr_metadata.cli:main"
   logs-maintenance = "compound_runner.observability.cli:main"
   nightly-orchestrate = "compound_runner.orchestrator.cli:main"
+  notify-nightly = "compound_runner.alerting.cli:main"
 
   [tool.setuptools.packages.find]
   where = ["src"]

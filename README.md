@@ -61,6 +61,14 @@ Agent-agnostic unattended automation runner with safety guardrails.
   - `secrets_redacted.categories`
 - Redaction is in-place and non-blocking (run continues).
 
+## Alerting
+- Publish event comments to a standing GitHub issue:
+  - `python .\scripts\compound\notify-nightly --event gate_failed --run-id run_20260214T050000Z_ab12cd34 --details-json .\tmp\alert-details.json --repo owner/repo --issue-number 123 --dry-run`
+- Event types:
+  - `draft_pr_opened`, `gate_failed`, `hard_block_triggered`, `limit_exceeded`, `run_error`, `secrets_redacted`, `clean_no_pr`
+- `clean_no_pr` is silent (no comment). All other events render one comment and include `run_id`.
+- Alert payload text is passed through redaction before publishing.
+
 ## Nightly Orchestration
 - Run sequential nightly flow (`task_step` then `review_step`) from config:
   - `python .\scripts\compound\nightly-orchestrate --config .\config\nightly-orchestration.json --logs-repo-root C:\path\to\private-logs-repo`
