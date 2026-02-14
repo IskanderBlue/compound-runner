@@ -7,3 +7,6 @@ Agent-agnostic unattended automation runner with safety guardrails.
 - quality gate orchestration
 - adapter layer for Codex/Amp/Claude Code
 - split-repo observability model (public code repo + private logs repo)
+
+## Test Runner
+- PowerShell: `.\scripts\test.ps1`
