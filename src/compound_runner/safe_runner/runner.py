@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 from dataclasses import dataclass
@@ -170,7 +171,15 @@ class SafeRunner:
                 )
                 return result
 
-        completed = subprocess.run(command, shell=True, capture_output=True, text=True)
+        child_env = dict(os.environ)
+        child_env["SAFE_RUNNER_CONTEXT"] = "1"
+        completed = subprocess.run(
+            command,
+            shell=True,
+            capture_output=True,
+            text=True,
+            env=child_env,
+        )
         result = RunResult(
             command=command,
             exit_code=completed.returncode,
