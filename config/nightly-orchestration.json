@@ -1,0 +1,11 @@
+{
+  "cleanup_keep_days": 30,
+  "task_step": {
+    "command": "echo task-step-placeholder",
+    "timeout_seconds": 2700
+  },
+  "review_step": {
+    "command": "echo review-step-placeholder",
+    "timeout_seconds": 900
+  }
+}

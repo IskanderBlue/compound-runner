@@ -54,6 +54,14 @@ Agent-agnostic unattended automation runner with safety guardrails.
 - Append compact non-sensitive run history:
   - `python .\scripts\compound\logs-maintenance append-history --logs-repo-root C:\path\to\private-logs-repo --entry-json .\tmp\history-entry.json`
 
+## Nightly Orchestration
+- Run sequential nightly flow (`task_step` then `review_step`) from config:
+  - `python .\scripts\compound\nightly-orchestrate --config .\config\nightly-orchestration.json --logs-repo-root C:\path\to\private-logs-repo`
+- Run summary is written to:
+  - `logs/compound/YYYY-MM-DD/<run_id>/run-summary.json` in the private logs repo.
+- Outcome states include:
+  - `pr_opened`, `gate_failed`, `limit_exceeded`, `policy_blocked`, `agent_error`, `timeout`
+
 ## Safe-Runner Enforced Codex Launch
 - Start Codex through launcher: `.\scripts\compound\start-codex.ps1`
 - This prepends `scripts/compound/shims` on `PATH` so `git`/`gh`/`pip`/`python`/`py` route through `safe-runner`.
