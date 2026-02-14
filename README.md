@@ -20,6 +20,8 @@ Agent-agnostic unattended automation runner with safety guardrails.
   - `limits`: execution caps (`max_files_changed`, `max_loc_delta`, `max_new_files`, `max_single_file_loc_change`)
 - Run via wrapper:
   - `python .\scripts\compound\quality-gates --config .\config\quality-gates.json --summary-path C:\path\to\logs-repo\logs\compound\YYYY-MM-DD\gate-results.json`
+  - Or with private logs repo pathing + `run_id` propagation:
+  - `python .\scripts\compound\quality-gates --config .\config\quality-gates.json --logs-repo-root C:\path\to\private-logs-repo --run-id run_20260214T050000Z_ab12cd34`
 - Exit code:
   - `0` when all required gates pass and all limits pass
   - `2` when any required gate fails or any limit is exceeded
@@ -28,6 +30,8 @@ Agent-agnostic unattended automation runner with safety guardrails.
 ## Contradiction Checker
 - Compare proposed instruction updates against current instruction files:
   - `python .\scripts\compound\contradiction-check --existing .\AGENTS.md .\CLAUDE.md --proposed .\tasks\proposed-instruction-updates.md --report-path C:\path\to\logs-repo\logs\compound\YYYY-MM-DD\contradiction-report.json`
+  - Or with private logs repo pathing + `run_id` propagation:
+  - `python .\scripts\compound\contradiction-check --existing .\AGENTS.md .\CLAUDE.md --proposed .\tasks\proposed-instruction-updates.md --logs-repo-root C:\path\to\private-logs-repo --run-id run_20260214T050000Z_ab12cd34`
 - Output classifications per proposed rule:
   - `safe_to_apply`
   - `needs_human_review` (includes existing rule reference, conflict rationale, and suggested merged wording)
