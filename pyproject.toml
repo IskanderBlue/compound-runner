@@ -15,6 +15,7 @@
   compound-runner = "compound_runner.main:main"
   safe-runner = "compound_runner.safe_runner.cli:main"
   quality-gates = "compound_runner.quality_gates.cli:main"
+  contradiction-check = "compound_runner.contradiction_checker.cli:main"
 
   [tool.setuptools.packages.find]
   where = ["src"]

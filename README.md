@@ -25,6 +25,16 @@ Agent-agnostic unattended automation runner with safety guardrails.
   - `2` when any required gate fails or any limit is exceeded
 - `gate-results.json` is machine-readable and includes gate outcomes, diff metrics, limit failures, and `pr_allowed`.
 
+## Contradiction Checker
+- Compare proposed instruction updates against current instruction files:
+  - `python .\scripts\compound\contradiction-check --existing .\AGENTS.md .\CLAUDE.md --proposed .\tasks\proposed-instruction-updates.md --report-path C:\path\to\logs-repo\logs\compound\YYYY-MM-DD\contradiction-report.json`
+- Output classifications per proposed rule:
+  - `safe_to_apply`
+  - `needs_human_review` (includes existing rule reference, conflict rationale, and suggested merged wording)
+- Exit code:
+  - `0` when no conflicts are detected
+  - `2` when one or more proposals need human review
+
 ## Safe-Runner Enforced Codex Launch
 - Start Codex through launcher: `.\scripts\compound\start-codex.ps1`
 - This prepends `scripts/compound/shims` on `PATH` so `git`/`gh`/`pip`/`python`/`py` route through `safe-runner`.
