@@ -2,6 +2,9 @@
 
 Agent-agnostic unattended automation runner with safety guardrails.
 
+## Style Guide
+- See `docs/STYLE_GUIDE.md` for coding, testing, script, and commit conventions.
+
 ## Initial Scope
 - safe-runner policy enforcement (argv-first command checks)
 - quality gate orchestration
