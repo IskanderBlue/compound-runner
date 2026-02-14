@@ -10,6 +10,7 @@ from pathlib import Path
 from time import monotonic
 
 from compound_runner.observability.logs_repo import RunContext, create_run_context
+from compound_runner.observability.redaction import redact_payload
 from compound_runner.observability.retention import prune_verbose_artifacts
 from compound_runner.phases.policy import PhaseSettings
 
@@ -237,5 +238,13 @@ class NightlyOrchestrator:
             pr_mode=phase.pr_mode if phase is not None else None,
         )
         summary_path = run_context.artifact_path("run-summary.json")
-        summary_path.write_text(json.dumps(result.as_dict(), indent=2), encoding="utf-8")
+        summary_payload = result.as_dict()
+        redacted_payload, redaction_summary = redact_payload(summary_payload)
+        if not isinstance(redacted_payload, dict):
+            raise RuntimeError("redacted run summary payload must remain a dict")
+        redacted_payload["secrets_redacted"] = {
+            "count": redaction_summary.count,
+            "categories": redaction_summary.categories,
+        }
+        summary_path.write_text(json.dumps(redacted_payload, indent=2), encoding="utf-8")
         return result, run_context

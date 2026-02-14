@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from compound_runner.observability.redaction import redact_payload
+
 from .policy import Classification, classify_command
 from .task_contract import (
     TaskContractError,
@@ -48,9 +50,10 @@ class SafeRunner:
     def _log_event(self, payload: dict[str, object]) -> None:
         if not self.commands_log_path:
             return
+        redacted_payload, _summary = redact_payload(payload)
         self.commands_log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.commands_log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(payload, ensure_ascii=True))
+            f.write(json.dumps(redacted_payload, ensure_ascii=True))
             f.write("\n")
 
     def _templates_unchanged(self) -> bool:

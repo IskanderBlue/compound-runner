@@ -54,6 +54,13 @@ Agent-agnostic unattended automation runner with safety guardrails.
 - Append compact non-sensitive run history:
   - `python .\scripts\compound\logs-maintenance append-history --logs-repo-root C:\path\to\private-logs-repo --entry-json .\tmp\history-entry.json`
 
+## Secret Screening
+- Persisted artifact writes pass through redaction for known secret formats, key-name patterns, auth headers, env-dump commands, and high-entropy token candidates.
+- `run-summary.json` includes:
+  - `secrets_redacted.count`
+  - `secrets_redacted.categories`
+- Redaction is in-place and non-blocking (run continues).
+
 ## Nightly Orchestration
 - Run sequential nightly flow (`task_step` then `review_step`) from config:
   - `python .\scripts\compound\nightly-orchestrate --config .\config\nightly-orchestration.json --logs-repo-root C:\path\to\private-logs-repo`
