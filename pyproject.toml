@@ -1,0 +1,19 @@
+  [build-system]
+  requires = ["setuptools>=61.0", "wheel"]
+  build-backend = "setuptools.build_meta"
+
+  [project]
+  name = "compound-runner"
+  version = "0.1.0"
+  description = "Agent-agnostic unattended automation runner"
+  readme = "README.md"
+  requires-python = ">=3.12"
+  authors = [{name = "IskanderBlue"}]
+  dependencies = []
+
+  [project.scripts]
+  compound-runner = "compound_runner.main:main"
+
+  [tool.setuptools.packages.find]
+  where = ["src"]
+  include = ["compound_runner*"]
