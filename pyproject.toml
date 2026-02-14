@@ -17,6 +17,7 @@
   quality-gates = "compound_runner.quality_gates.cli:main"
   contradiction-check = "compound_runner.contradiction_checker.cli:main"
   build-pr-metadata = "compound_runner.pr_metadata.cli:main"
+  logs-maintenance = "compound_runner.observability.cli:main"
 
   [tool.setuptools.packages.find]
   where = ["src"]

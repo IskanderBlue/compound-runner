@@ -48,6 +48,12 @@ Agent-agnostic unattended automation runner with safety guardrails.
   - commit SHA links
 - Output excludes raw logs/transcripts/artifacts by design.
 
+## Logs Retention
+- Prune verbose artifacts older than 30 days in private logs repo:
+  - `python .\scripts\compound\logs-maintenance cleanup --logs-repo-root C:\path\to\private-logs-repo --keep-days 30`
+- Append compact non-sensitive run history:
+  - `python .\scripts\compound\logs-maintenance append-history --logs-repo-root C:\path\to\private-logs-repo --entry-json .\tmp\history-entry.json`
+
 ## Safe-Runner Enforced Codex Launch
 - Start Codex through launcher: `.\scripts\compound\start-codex.ps1`
 - This prepends `scripts/compound/shims` on `PATH` so `git`/`gh`/`pip`/`python`/`py` route through `safe-runner`.
