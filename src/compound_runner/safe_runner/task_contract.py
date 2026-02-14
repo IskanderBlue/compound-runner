@@ -62,6 +62,17 @@ def parse_allowed_commands_block(markdown: str) -> list[CommandTemplate]:
     return templates
 
 
+def get_allowed_commands_block_body(markdown: str) -> str:
+    """Extract the raw body of the single required allowed_commands code fence."""
+
+    matches = list(CODE_FENCE_PATTERN.finditer(markdown))
+    if not matches:
+        raise TaskContractError("Missing required ```allowed_commands``` fenced block")
+    if len(matches) > 1:
+        raise TaskContractError("Multiple ```allowed_commands``` blocks found; exactly one required")
+    return matches[0].group("body")
+
+
 def load_allowed_command_templates(task_md_path: Path) -> list[tuple[str, ...]]:
     """Load command templates from a task markdown contract file."""
 

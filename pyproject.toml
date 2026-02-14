@@ -13,6 +13,7 @@
 
   [project.scripts]
   compound-runner = "compound_runner.main:main"
+  safe-runner = "compound_runner.safe_runner.cli:main"
 
   [tool.setuptools.packages.find]
   where = ["src"]
