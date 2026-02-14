@@ -1,0 +1,24 @@
+{
+  "phases": {
+    "phase0": {
+      "write_mode": false,
+      "pr_mode": "disabled",
+      "enforcement": "dry_run"
+    },
+    "phase1": {
+      "write_mode": true,
+      "pr_mode": "draft",
+      "enforcement": "strict"
+    },
+    "phase2": {
+      "write_mode": true,
+      "pr_mode": "draft",
+      "enforcement": "strict"
+    },
+    "phase3": {
+      "write_mode": true,
+      "pr_mode": "draft",
+      "enforcement": "strict"
+    }
+  }
+}

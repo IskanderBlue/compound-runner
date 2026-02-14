@@ -11,6 +11,7 @@ from time import monotonic
 
 from compound_runner.observability.logs_repo import RunContext, create_run_context
 from compound_runner.observability.retention import prune_verbose_artifacts
+from compound_runner.phases.policy import PhaseSettings
 
 
 EXIT_CODE_OUTCOME_MAP = {
@@ -55,6 +56,9 @@ class NightlyRunResult:
     state_transitions: list[str]
     task_step: StepResult
     review_step: StepResult | None
+    phase: str | None
+    write_mode: bool | None
+    pr_mode: str | None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -81,6 +85,9 @@ class NightlyRunResult:
                 "timed_out": self.review_step.timed_out,
                 "state": self.review_step.state,
             },
+            "phase": self.phase,
+            "write_mode": self.write_mode,
+            "pr_mode": self.pr_mode,
         }
 
 
@@ -161,12 +168,26 @@ class NightlyOrchestrator:
             return "pr_opened"
         return EXIT_CODE_OUTCOME_MAP.get(task_step.exit_code, "agent_error")
 
+    @staticmethod
+    def _dry_run_step(step: StepConfig) -> StepResult:
+        return StepResult(
+            name=step.name,
+            command=step.command,
+            exit_code=0,
+            duration_ms=0,
+            timed_out=False,
+            stdout="",
+            stderr="skipped in dry-run phase (write_mode=false)",
+            state="skipped_dry_run",
+        )
+
     def run(
         self,
         *,
         config: OrchestratorConfig,
         logs_repo_root: Path,
         run_id: str | None = None,
+        phase: PhaseSettings | None = None,
     ) -> tuple[NightlyRunResult, RunContext]:
         run_context = create_run_context(
             repo_root=self.repo_root,
@@ -176,17 +197,31 @@ class NightlyOrchestrator:
         prune_verbose_artifacts(logs_repo_root=logs_repo_root, keep_days=config.cleanup_keep_days)
 
         start_time = datetime.now(UTC).isoformat()
-        state_transitions = ["run_started", "task_step_started"]
-        task_result = self._run_step(config.task_step)
+        state_transitions = ["run_started"]
+        if phase is not None:
+            state_transitions.append(f"phase_{phase.phase}")
+        state_transitions.append("task_step_started")
+
+        write_mode = phase.write_mode if phase is not None else True
+        if write_mode:
+            task_result = self._run_step(config.task_step)
+        else:
+            task_result = self._dry_run_step(config.task_step)
         state_transitions.append(f"task_step_{task_result.state}")
 
         review_result: StepResult | None = None
         if not task_result.timed_out:
             state_transitions.append("review_step_started")
-            review_result = self._run_step(config.review_step)
+            if write_mode:
+                review_result = self._run_step(config.review_step)
+            else:
+                review_result = self._dry_run_step(config.review_step)
             state_transitions.append(f"review_step_{review_result.state}")
 
-        outcome = self._derive_outcome(task_step=task_result, review_step=review_result)
+        if not write_mode:
+            outcome = "dry_run"
+        else:
+            outcome = self._derive_outcome(task_step=task_result, review_step=review_result)
         state_transitions.append(f"run_{outcome}")
         end_time = datetime.now(UTC).isoformat()
         result = NightlyRunResult(
@@ -197,6 +232,9 @@ class NightlyOrchestrator:
             state_transitions=state_transitions,
             task_step=task_result,
             review_step=review_result,
+            phase=phase.phase if phase is not None else None,
+            write_mode=phase.write_mode if phase is not None else None,
+            pr_mode=phase.pr_mode if phase is not None else None,
         )
         summary_path = run_context.artifact_path("run-summary.json")
         summary_path.write_text(json.dumps(result.as_dict(), indent=2), encoding="utf-8")

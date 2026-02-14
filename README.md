@@ -57,10 +57,13 @@ Agent-agnostic unattended automation runner with safety guardrails.
 ## Nightly Orchestration
 - Run sequential nightly flow (`task_step` then `review_step`) from config:
   - `python .\scripts\compound\nightly-orchestrate --config .\config\nightly-orchestration.json --logs-repo-root C:\path\to\private-logs-repo`
+- Apply rollout phase behavior via config only:
+  - `python .\scripts\compound\nightly-orchestrate --config .\config\nightly-orchestration.json --logs-repo-root C:\path\to\private-logs-repo --phase-config .\config\phase-gates.json --phase phase0`
 - Run summary is written to:
   - `logs/compound/YYYY-MM-DD/<run_id>/run-summary.json` in the private logs repo.
 - Outcome states include:
-  - `pr_opened`, `gate_failed`, `limit_exceeded`, `policy_blocked`, `agent_error`, `timeout`
+  - `dry_run`, `pr_opened`, `gate_failed`, `limit_exceeded`, `policy_blocked`, `agent_error`, `timeout`
+- `phase0` blocks writes by skipping step execution (`dry_run` outcome); `phase2+` allows normal draft-PR flow behavior.
 
 ## Safe-Runner Enforced Codex Launch
 - Start Codex through launcher: `.\scripts\compound\start-codex.ps1`

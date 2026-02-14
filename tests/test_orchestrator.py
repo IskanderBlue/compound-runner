@@ -6,6 +6,7 @@ from compound_runner.orchestrator.runner import (
     OrchestratorConfig,
     StepConfig,
 )
+from compound_runner.phases.policy import PhaseSettings
 
 
 class _Completed:
@@ -90,3 +91,27 @@ def test_orchestrator_handles_task_timeout(monkeypatch, tmp_path: Path) -> None:
     )
     assert result.outcome == "timeout"
     assert "review_step_started" not in result.state_transitions
+
+
+def test_phase0_disables_execution_and_returns_dry_run(monkeypatch, tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    logs_root = tmp_path / "logs"
+    repo_root.mkdir()
+    logs_root.mkdir()
+    orchestrator = NightlyOrchestrator(repo_root=repo_root)
+    called = {"count": 0}
+
+    def _fake_run(*args, **kwargs):
+        called["count"] += 1
+        return _Completed(0)
+
+    monkeypatch.setattr("compound_runner.orchestrator.runner.subprocess.run", _fake_run)
+    result, _context = orchestrator.run(
+        config=_build_config("task", "review"),
+        logs_repo_root=logs_root,
+        run_id="run_phase0",
+        phase=PhaseSettings(phase="phase0", write_mode=False, pr_mode="disabled", enforcement="dry_run"),
+    )
+    assert result.outcome == "dry_run"
+    assert called["count"] == 0
+    assert "task_step_skipped_dry_run" in result.state_transitions
