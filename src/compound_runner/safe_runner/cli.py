@@ -30,7 +30,13 @@ def main() -> int:
     if not args.command:
         parser.error("missing command to execute")
 
-    command = " ".join(args.command)
+    command_parts = list(args.command)
+    if command_parts and command_parts[0] == "--":
+        command_parts = command_parts[1:]
+    if not command_parts:
+        parser.error("missing command to execute")
+
+    command = " ".join(command_parts)
     runner = SafeRunner(task_md_path=args.task_md, commands_log_path=args.commands_log)
     result = runner.run(command)
     if result.stdout:
