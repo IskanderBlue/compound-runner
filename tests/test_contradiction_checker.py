@@ -38,7 +38,7 @@ def test_non_conflicting_rule_is_safe_to_apply_and_report_is_written(tmp_path: P
     assert len(report.findings) == 1
     assert report.findings[0].classification == "safe_to_apply"
 
-    report_path = tmp_path / "logs" / "compound" / "2026-02-14" / "contradiction-report.json"
+    report_path = tmp_path / "2026-02-14" / "contradiction-report.json"
     checker.write_report(report_path, report)
     payload = json.loads(report_path.read_text(encoding="utf-8"))
     assert "findings" in payload

@@ -175,11 +175,12 @@ Task-first, review-second. Human approves/denies during the day; approved learni
 - Open draft PR only on pass; log failure otherwise.
 
 ### Step 2 - Compound Review
-- Analyze last 24h sessions (including the task just completed).
-- Extract learnings.
-- Run contradiction detector.
-- Classify updates: `safe_to_apply` vs `needs_human_review`.
-- Open a separate draft PR with proposed instruction updates (never auto-apply).
+- Load per-repo scan cursor (`.last-scan.json`) to determine which runs to analyze. Falls back to last 24h if no cursor exists. Optional `--since` CLI flag overrides both.
+- Collect explicit learnings written by agents during the task step (`explicit-learnings.jsonl` in run artifact directories), plus heuristic extraction from transcripts and command logs.
+- Run contradiction detector on all proposals.
+- Classify all updates as `safe_to_apply` or `needs_human_review`.
+- Stage **all** proposals into instruction files (annotated with their classification) and open a separate draft PR. No rules are applied independently — the human reviewer decides what to merge.
+- Save updated scan cursor after processing.
 
 ### Daytime - Human Review
 - Review task PR: approve, request changes, or close.
@@ -229,9 +230,14 @@ All run artifacts go to the private logs repo path `logs/compound/YYYY-MM-DD/`. 
 | `run-summary.json` | `run_id`, task selected, start/end time, iteration count, outcome (`pr_opened` / `gate_failed` / `limit_exceeded` / `error`), PR URL if opened |
 | `commands.log` | Every command executed by `safe-runner`, with timestamps, exit codes, and any denylist rejections |
 | `agent-transcript.jsonl` | Full agent conversation (prompt + responses), one JSON object per turn |
+| `explicit-learnings.jsonl` | Learnings explicitly written by agents during the run via `compound-learnings add`. Schema: `{text, target_file, timestamp, source, run_id}` |
 | `gate-results.json` | Lint/test/security output and pass/fail per gate |
 | `contradiction-report.json` | Proposed instruction changes with `safe_to_apply` / `needs_human_review` classification and reasoning |
+| `review-summary.json` | Compound review output: runs scanned, proposals extracted, classifications, PR result |
 | `diff.patch` | `git diff` of all changes at PR-creation time (or at failure time) |
+
+Additionally, the logs repo maintains:
+- `.last-scan.json` at `logs/compound/.last-scan.json` — per-repo scan cursor tracking which runs have been processed by the review step. Schema: `{repos: {<repo_path>: {last_scan: ISO datetime, last_run_id: string}}}`. The `--since` CLI flag overrides the stored cursor.
 
 ### Log Secret Screening
 
@@ -263,7 +269,7 @@ Notification via GitHub Issue comment on the repo's standing "Nightly Automation
 
 ### Retention
 
-- Keep 30 days of verbose artifacts in the private logs repo (`commands.log`, `agent-transcript.jsonl`, `gate-results.json`, `diff.patch`, `contradiction-report.json`).
+- Keep 30 days of verbose artifacts in the private logs repo (`commands.log`, `agent-transcript.jsonl`, `explicit-learnings.jsonl`, `gate-results.json`, `diff.patch`, `contradiction-report.json`, `review-summary.json`).
 - Older verbose artifacts are auto-deleted by a cleanup step at the start of each nightly run.
 - Keep a permanent compact history in the private logs repo `logs/compound/history.jsonl` (append-only). Schema is minimal and non-sensitive: `{run_id, task, start_time, end_time, iterations, outcome, pr_url, secrets_redacted, gate_results_summary}`.
 - Stale automation branches (no open PR) are cleaned up manually during daytime review.

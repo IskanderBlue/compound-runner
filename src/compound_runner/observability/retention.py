@@ -10,9 +10,11 @@ from pathlib import Path
 VERBOSE_ARTIFACT_NAMES = {
     "commands.log",
     "agent-transcript.jsonl",
+    "explicit-learnings.jsonl",
     "gate-results.json",
     "diff.patch",
     "contradiction-report.json",
+    "review-summary.json",
     "run-summary.json",
 }
 
@@ -47,7 +49,7 @@ def _parse_date_dir(name: str) -> datetime | None:
 def prune_verbose_artifacts(logs_repo_root: Path, *, keep_days: int = 30, now: datetime | None = None) -> CleanupResult:
     today = now or datetime.now(UTC)
     cutoff = today - timedelta(days=keep_days)
-    base_dir = logs_repo_root / "logs" / "compound"
+    base_dir = logs_repo_root
     if not base_dir.exists():
         return CleanupResult(deleted_files=0, deleted_dirs=0, cutoff_date=cutoff.date().isoformat())
 
@@ -90,7 +92,7 @@ def append_history(logs_repo_root: Path, entry: dict[str, object]) -> Path:
     if missing:
         raise ValueError(f"history entry missing required keys: {sorted(missing)}")
 
-    history_path = logs_repo_root / "logs" / "compound" / "history.jsonl"
+    history_path = logs_repo_root / "history.jsonl"
     history_path.parent.mkdir(parents=True, exist_ok=True)
     with history_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=True))

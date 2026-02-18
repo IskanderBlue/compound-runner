@@ -20,6 +20,8 @@
   logs-maintenance = "compound_runner.observability.cli:main"
   nightly-orchestrate = "compound_runner.orchestrator.cli:main"
   notify-nightly = "compound_runner.alerting.cli:main"
+  compound-review = "compound_runner.review.cli:main"
+  compound-learnings = "compound_runner.review.learnings_cli:main"
 
   [tool.setuptools.packages.find]
   where = ["src"]

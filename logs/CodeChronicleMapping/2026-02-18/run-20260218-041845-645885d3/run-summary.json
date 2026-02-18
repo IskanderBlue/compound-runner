@@ -1,0 +1,13 @@
+{
+    "agent":  "codex",
+    "task":  "Implement first parser fix (regex group(3)) from tasks/table-and-section-regression-plan.md . reconcile_toc.py is already implemented. Leave the rest until later.",
+    "start_time":  "2026-02-18T09:18:45.4456469Z",
+    "outcome":  "pr_opened",
+    "end_time":  "2026-02-18T09:29:53.7443159Z",
+    "task_step":  {
+                      "timed_out":  false,
+                      "duration_ms":  668299,
+                      "exit_code":  0
+                  },
+    "run_id":  "run-20260218-041845-645885d3"
+}

@@ -50,7 +50,7 @@ def create_run_context(
     timestamp = now or datetime.now(UTC)
     run_date = timestamp.date().isoformat()
     resolved_run_id = run_id or f"run_{timestamp.strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
-    artifact_dir = resolved_logs / "logs" / "compound" / run_date / resolved_run_id
+    artifact_dir = resolved_logs / run_date / resolved_run_id
     artifact_dir.mkdir(parents=True, exist_ok=True)
     return RunContext(
         run_id=resolved_run_id,

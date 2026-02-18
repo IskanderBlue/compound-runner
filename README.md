@@ -111,3 +111,15 @@ Agent-agnostic unattended automation runner with safety guardrails.
 - `rm -rf <non-ephemeral-path>`
 - `git stash drop`
 - `git branch -D <non-main-branch>`
+
+
+### tail the terminal where run-task.ps1 is running
+
+Launch with Tee-Object so output goes to both screen and file:
+
+`..\compound-runner\scripts\compound\run-task.ps1 -Agent claude -AgentArgs '-p "..." --dangerously-skip-permissions' 2>&1 | Tee-Object -FilePath .\task-output.log`
+`..\compound-runner\scripts\compound\run-task.ps1 -Agent codex -AgentArgs '"Your prompt here"' 2>&1 | Tee-Object -FilePath .\task-output.log`
+
+Then from another window:
+
+`Get-Content .\task-output.log -Wait`

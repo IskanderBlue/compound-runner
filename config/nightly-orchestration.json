@@ -5,7 +5,7 @@
     "timeout_seconds": 2700
   },
   "review_step": {
-    "command": "echo review-step-placeholder",
+    "command": "python -m compound_runner.review",
     "timeout_seconds": 900
   }
 }

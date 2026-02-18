@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -122,7 +123,12 @@ class NightlyOrchestrator:
     def __init__(self, repo_root: Path):
         self.repo_root = repo_root.resolve()
 
-    def _run_step(self, step: StepConfig) -> StepResult:
+    def _run_step(
+        self, step: StepConfig, extra_env: dict[str, str] | None = None
+    ) -> StepResult:
+        env = dict(os.environ)
+        if extra_env:
+            env.update(extra_env)
         started = monotonic()
         try:
             completed = subprocess.run(
@@ -132,6 +138,7 @@ class NightlyOrchestrator:
                 capture_output=True,
                 text=True,
                 timeout=step.timeout_seconds,
+                env=env,
             )
             duration_ms = int((monotonic() - started) * 1000)
             state = "completed" if completed.returncode == 0 else "failed"
@@ -197,6 +204,15 @@ class NightlyOrchestrator:
         )
         prune_verbose_artifacts(logs_repo_root=logs_repo_root, keep_days=config.cleanup_keep_days)
 
+        extra_env: dict[str, str] = {
+            "COMPOUND_RUN_ID": run_context.run_id,
+            "COMPOUND_LOGS_REPO_ROOT": str(logs_repo_root.resolve()),
+            "COMPOUND_REPO_ROOT": str(self.repo_root),
+        }
+        if phase is not None:
+            extra_env["COMPOUND_PHASE"] = phase.phase
+            extra_env["COMPOUND_WRITE_MODE"] = str(phase.write_mode).lower()
+
         start_time = datetime.now(UTC).isoformat()
         state_transitions = ["run_started"]
         if phase is not None:
@@ -205,7 +221,7 @@ class NightlyOrchestrator:
 
         write_mode = phase.write_mode if phase is not None else True
         if write_mode:
-            task_result = self._run_step(config.task_step)
+            task_result = self._run_step(config.task_step, extra_env=extra_env)
         else:
             task_result = self._dry_run_step(config.task_step)
         state_transitions.append(f"task_step_{task_result.state}")
@@ -214,7 +230,7 @@ class NightlyOrchestrator:
         if not task_result.timed_out:
             state_transitions.append("review_step_started")
             if write_mode:
-                review_result = self._run_step(config.review_step)
+                review_result = self._run_step(config.review_step, extra_env=extra_env)
             else:
                 review_result = self._dry_run_step(config.review_step)
             state_transitions.append(f"review_step_{review_result.state}")

@@ -9,8 +9,8 @@ from compound_runner.observability.retention import append_history, prune_verbos
 
 def test_prune_verbose_artifacts_deletes_old_verbose_files(tmp_path: Path) -> None:
     logs_repo_root = tmp_path / "private-logs"
-    old_run = logs_repo_root / "logs" / "compound" / "2025-12-01" / "run_old"
-    new_run = logs_repo_root / "logs" / "compound" / "2026-02-10" / "run_new"
+    old_run = logs_repo_root / "2025-12-01" / "run_old"
+    new_run = logs_repo_root / "2026-02-10" / "run_new"
     old_run.mkdir(parents=True)
     new_run.mkdir(parents=True)
 

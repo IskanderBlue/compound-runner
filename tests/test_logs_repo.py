@@ -16,7 +16,7 @@ def test_create_run_context_generates_run_id_and_paths(tmp_path: Path) -> None:
     context = create_run_context(repo_root=repo_root, logs_repo_root=logs_repo_root, now=now)
 
     assert context.run_id.startswith("run_20260214T123456Z_")
-    assert context.artifact_dir == logs_repo_root / "logs" / "compound" / "2026-02-14" / context.run_id
+    assert context.artifact_dir == logs_repo_root / "2026-02-14" / context.run_id
     assert context.artifact_path("gate-results.json").name == "gate-results.json"
     assert context.artifact_dir.exists()
 

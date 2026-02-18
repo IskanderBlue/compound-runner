@@ -102,7 +102,7 @@ def test_config_drives_gates_and_summary_artifact(monkeypatch, tmp_path: Path) -
         ),
     )
     summary = runner.run(gates=gates, limits=limits)
-    summary_path = tmp_path / "logs-repo" / "logs" / "compound" / "2026-02-14" / "gate-results.json"
+    summary_path = tmp_path / "logs-repo" / "2026-02-14" / "gate-results.json"
     runner.write_summary(summary_path=summary_path, summary=summary)
 
     payload = json.loads(summary_path.read_text(encoding="utf-8"))

@@ -5,24 +5,39 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$compoundRunnerRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$repoRoot = (Get-Location).Path
 $shimDir = Join-Path $PSScriptRoot "shims"
 $tmpDir = Join-Path $repoRoot ".tmp"
 $taskDir = Join-Path $repoRoot "tasks"
-$taskMd = Join-Path $taskDir "current-task.md"
+$taskMd = if ($env:COMPOUND_TASK_MD) { $env:COMPOUND_TASK_MD } else { Join-Path $taskDir "current-task.md" }
 $commandsLog = Join-Path $tmpDir "commands.log"
-$python = "C:\Users\victu\AppData\Local\Programs\Python\Python312\python.exe"
+# Prefer target repo's venv, then common venv names, then system Python.
+$venvPython = $null
+foreach ($venvName in @("venv", ".venv")) {
+    $candidate = Join-Path $repoRoot "$venvName\Scripts\python.exe"
+    if (Test-Path $candidate) { $venvPython = $candidate; break }
+}
+$python = if ($venvPython) { $venvPython } else { "C:\Program Files\Python312\python.exe" }
 
 if (-not (Test-Path $python)) {
     throw "Python interpreter not found at: $python"
 }
 
+# If using a venv, put its Scripts dir on PATH so Codex sees venv binaries.
+if ($venvPython) {
+    $venvScripts = Split-Path $venvPython
+    $env:PATH = "$venvScripts;$env:PATH"
+    $env:VIRTUAL_ENV = Split-Path $venvScripts
+}
+
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
-New-Item -ItemType Directory -Force -Path $taskDir | Out-Null
 New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
 
-if (-not (Test-Path $taskMd)) {
-    @'
+if (-not $env:COMPOUND_TASK_MD) {
+    New-Item -ItemType Directory -Force -Path $taskDir | Out-Null
+    if (-not (Test-Path $taskMd)) {
+        @'
 ## Task
 
 Update this file before unattended runs.
@@ -34,14 +49,21 @@ Update this file before unattended runs.
 # One explicit argv template per line for approved soft-block commands.
 ```
 '@ | Set-Content -Path $taskMd -Encoding UTF8
+    }
 }
 
 $realGit = (Get-Command git -CommandType Application | Select-Object -First 1 -ExpandProperty Source)
 $realGh = (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
 $realPy = (Get-Command py -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
 
+# Mark the target repo as safe so git works regardless of directory ownership.
+$safeDirs = & $realGit config --global --get-all safe.directory 2>$null
+if (-not $safeDirs -or ($safeDirs -notcontains $repoRoot)) {
+    & $realGit config --global --add safe.directory $repoRoot
+}
+
 $env:SAFE_RUNNER_PYTHON = $python
-$env:SAFE_RUNNER_SCRIPT = Join-Path $repoRoot "scripts\compound\safe-runner"
+$env:SAFE_RUNNER_SCRIPT = Join-Path $compoundRunnerRoot "scripts\compound\safe-runner"
 $env:TASK_MD = $taskMd
 $env:COMMANDS_LOG = $commandsLog
 $env:REAL_GIT = $realGit
@@ -79,7 +101,7 @@ if ($branchMatches.Count -eq 1) {
     }
 }
 
-$defaultArgs = @("-C", $repoRoot, "-s", "workspace-write", "-a", "never")
+$defaultArgs = @("-C", $repoRoot, "-s", "danger-full-access", "-a", "never")
 if ($CodexArgs.Count -gt 0) {
     & codex @defaultArgs @CodexArgs
     exit $LASTEXITCODE

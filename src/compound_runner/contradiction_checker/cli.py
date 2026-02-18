@@ -33,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--logs-repo-root",
         type=Path,
-        help="Private logs repo root; writes contradiction-report.json under logs/compound/YYYY-MM-DD/<run_id>/",
+        help="Private logs repo root; writes contradiction-report.json under YYYY-MM-DD/<run_id>/",
     )
     parser.add_argument(
         "--run-id",

@@ -1,0 +1,11 @@
+[console_scripts]
+build-pr-metadata = compound_runner.pr_metadata.cli:main
+compound-learnings = compound_runner.review.learnings_cli:main
+compound-review = compound_runner.review.cli:main
+compound-runner = compound_runner.main:main
+contradiction-check = compound_runner.contradiction_checker.cli:main
+logs-maintenance = compound_runner.observability.cli:main
+nightly-orchestrate = compound_runner.orchestrator.cli:main
+notify-nightly = compound_runner.alerting.cli:main
+quality-gates = compound_runner.quality_gates.cli:main
+safe-runner = compound_runner.safe_runner.cli:main
