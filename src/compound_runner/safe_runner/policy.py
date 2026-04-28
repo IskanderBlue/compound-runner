@@ -85,8 +85,36 @@ def _classify_git(tokens: list[str]) -> Decision:
         if "f" in flags and "d" in flags:
             return _as_hard("HARD_GIT_CLEAN_FD")
 
-    if subcmd == "stash" and len(tokens) >= 3 and tokens[2] == "drop":
-        return _as_soft("SOFT_GIT_STASH_DROP")
+    if subcmd == "stash":
+        if len(tokens) >= 3 and tokens[2] == "drop":
+            return _as_soft("SOFT_GIT_STASH_DROP")
+        if len(tokens) >= 3 and tokens[2] == "pop":
+            return _as_soft("SOFT_GIT_STASH_POP")
+        # bare `git stash` (no subcommand, or `git stash push`)
+        if len(tokens) == 2 or (len(tokens) >= 3 and tokens[2] == "push"):
+            return _as_soft("SOFT_GIT_STASH")
+        return _as_allowed()
+
+    if subcmd == "checkout":
+        return _as_soft("SOFT_GIT_CHECKOUT")
+
+    if subcmd == "switch":
+        return _as_soft("SOFT_GIT_SWITCH")
+
+    if subcmd == "restore":
+        return _as_soft("SOFT_GIT_RESTORE")
+
+    if subcmd == "rebase":
+        return _as_soft("SOFT_GIT_REBASE")
+
+    if subcmd == "merge":
+        return _as_soft("SOFT_GIT_MERGE")
+
+    if subcmd == "cherry-pick":
+        return _as_soft("SOFT_GIT_CHERRY_PICK")
+
+    if subcmd == "revert":
+        return _as_soft("SOFT_GIT_REVERT")
 
     if subcmd == "branch" and "-D" in tokens[2:]:
         args = [token for token in tokens[2:] if token != "-D"]
@@ -176,7 +204,11 @@ def _classify_tokenized(tokens: list[str], command: str) -> Decision:
     return _as_allowed()
 
 
+_SHELL_SPLIT_PATTERN = re.compile(r"\s*(?:\|\||&&|[|;])\s*")
+
+
 def _classify_shell_wrapped(command: str) -> Decision:
+    # Fast-path regex checks that need to see the full command string.
     if GRAPHQL_MERGE_MUTATION_PATTERN.search(command) and "gh api graphql" in command:
         return _as_hard("HARD_GH_API_GRAPHQL_MERGE_MUTATION")
     if GH_REST_MERGE_PATTERN.search(command) and "gh api" in command:
@@ -189,7 +221,55 @@ def _classify_shell_wrapped(command: str) -> Decision:
         return _as_hard("HARD_CURL_PIPE_SHELL")
     if DROP_PATTERN.search(command):
         return _as_hard("HARD_SQL_DROP")
-    return _as_allowed("ALLOW_SHELL_WRAPPED")
+
+    # git show/cat-file with output redirect overwrites working tree files,
+    # equivalent to `git checkout -- <path>`.
+    if re.search(r"\bgit\s+(show|cat-file)\b.*>", command):
+        return _as_soft("SOFT_GIT_SHOW_REDIRECT")
+
+    # Soft-block pre-pass: catch mutating git ops even when wrapped in shell
+    # composition (`2>&1`, `| head`, redirects). These mirror the argv-based
+    # rules in `_classify_git`, but argv-only matching is bypassed when shlex
+    # tokenizes redirect operators (`2>&1`) as if they were subcommand args.
+    if re.search(r"\bgit\s+stash\b(?!\s+(?:list|show))", command):
+        return _as_soft("SOFT_GIT_STASH")
+    if re.search(r"\bgit\s+checkout\b", command):
+        return _as_soft("SOFT_GIT_CHECKOUT")
+    if re.search(r"\bgit\s+switch\b", command):
+        return _as_soft("SOFT_GIT_SWITCH")
+    if re.search(r"\bgit\s+restore\b", command):
+        return _as_soft("SOFT_GIT_RESTORE")
+    if re.search(r"\bgit\s+reset\b.*\b--hard\b", command):
+        return _as_hard("HARD_GIT_RESET_HARD")
+    if re.search(r"\bgit\s+rebase\b", command):
+        return _as_soft("SOFT_GIT_REBASE")
+    if re.search(r"\bgit\s+merge\b", command):
+        return _as_soft("SOFT_GIT_MERGE")
+    if re.search(r"\bgit\s+cherry-pick\b", command):
+        return _as_soft("SOFT_GIT_CHERRY_PICK")
+    if re.search(r"\bgit\s+revert\b", command):
+        return _as_soft("SOFT_GIT_REVERT")
+
+    # Split on shell metacharacters and classify each segment individually
+    # so that `cd foo && git checkout bar` still triggers soft-blocks.
+    worst = _as_allowed("ALLOW_SHELL_WRAPPED")
+    for segment in _SHELL_SPLIT_PATTERN.split(command):
+        segment = segment.strip()
+        if not segment:
+            continue
+        try:
+            tokens = shlex.split(segment)
+        except ValueError:
+            continue
+        if not tokens:
+            continue
+        tokens = [str(PurePosixPath(token)) if "\\" in token else token for token in tokens]
+        decision = _classify_tokenized(tokens=tokens, command=segment)
+        if decision.classification == Classification.HARD_BLOCK:
+            return decision
+        if decision.classification == Classification.SOFT_BLOCK and worst.classification == Classification.ALLOWED:
+            worst = decision
+    return worst
 
 
 def classify_command(command: str) -> Decision:
