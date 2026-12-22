@@ -6,7 +6,10 @@ import re
 import shlex
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import PurePosixPath
+from posixpath import normpath
+from typing import Literal
+
+Shell = Literal["bash", "powershell"]
 
 
 class Classification(StrEnum):
@@ -26,13 +29,54 @@ class Decision:
     details: str | None = None
 
 
-SHELL_META_PATTERN = re.compile(r"(\|\||&&|[|;><`])")
+SHELL_META_PATTERN = re.compile(r"(\|\||&&|[|;><`\n])")
 GRAPHQL_MERGE_MUTATION_PATTERN = re.compile(
     r"(mergePullRequest|enablePullRequestAutoMerge)",
     re.IGNORECASE,
 )
 GH_REST_MERGE_PATTERN = re.compile(r"repos/[^/]+/[^/]+/pulls/\d+/merge", re.IGNORECASE)
 DROP_PATTERN = re.compile(r"\bDROP\s+(DATABASE|SCHEMA)\b", re.IGNORECASE)
+
+# git options that come before the subcommand and take the next word as their value.
+_GIT_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"})
+_WORD = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""
+# "git" and the options before the subcommand, in the text of a command.
+_GIT_PREFIX = (
+    r"""(?i:\bgit(?:\.exe)?)["']?\s+"""
+    rf"(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|config-env))\s+{_WORD}\s+|-{_WORD}\s+)*"
+)
+
+# Subcommands that change the working tree or the history, and the two that can
+# write an old version of a file over the present one (show, cat-file).
+_SOFT_GIT_SUBCOMMANDS = {
+    "checkout": "SOFT_GIT_CHECKOUT",
+    "checkout-index": "SOFT_GIT_CHECKOUT",
+    "switch": "SOFT_GIT_SWITCH",
+    "restore": "SOFT_GIT_RESTORE",
+    "rebase": "SOFT_GIT_REBASE",
+    "merge": "SOFT_GIT_MERGE",
+    "cherry-pick": "SOFT_GIT_CHERRY_PICK",
+    "revert": "SOFT_GIT_REVERT",
+    "show": "SOFT_GIT_SHOW",
+    "cat-file": "SOFT_GIT_SHOW",
+}
+_SOFT_GIT_TEXT_PATTERN = re.compile(
+    rf"{_GIT_PREFIX}({'|'.join(sorted(_SOFT_GIT_SUBCOMMANDS, key=len, reverse=True))})(?![\w-])"
+)
+_GIT_STASH_TEXT_PATTERN = re.compile(rf"{_GIT_PREFIX}stash\b(?!\s+(?:list|show)\b)")
+_GIT_RESET_HARD_TEXT_PATTERN = re.compile(rf"{_GIT_PREFIX}reset\b.*--hard\b")
+_GIT_PUSH_MAIN_TEXT_PATTERN = re.compile(rf"{_GIT_PREFIX}push\b.*\bmain\b")
+
+_ENV_ASSIGNMENT_PATTERN = re.compile(r"[A-Za-z_]\w*=")
+_PYTHON_PROGRAM_PATTERN = re.compile(r"python[\d.]*|pythonw|py")
+_PIP_PROGRAM_PATTERN = re.compile(r"pip[\d.]*")
+
+_CATASTROPHIC_TARGETS = frozenset({"/", "~", ".", "..", "$home", "$env:userprofile"})
+_DRIVE_ROOT_PATTERN = re.compile(r"[A-Za-z]:")
+
+# The names of Remove-Item, and its parameters that take the next word as their value.
+_REMOVE_ITEM_PROGRAMS = frozenset({"remove-item", "rm", "ri", "del", "erase", "rd", "rmdir"})
+_REMOVE_ITEM_VALUE_PARAMETERS = frozenset({"-erroraction", "-ea", "-include", "-exclude", "-filter"})
 
 
 def _as_allowed(reason_code: str = "ALLOW_DEFAULT") -> Decision:
@@ -47,101 +91,152 @@ def _as_hard(reason_code: str, details: str | None = None) -> Decision:
     return Decision(classification=Classification.HARD_BLOCK, reason_code=reason_code, details=details)
 
 
-def _looks_like_rm_rf(tokens: list[str]) -> bool:
-    if not tokens or tokens[0] != "rm":
-        return False
-    flags = [token for token in tokens[1:] if token.startswith("-")]
-    return any("r" in flag and "f" in flag for flag in flags)
+def _tokenize(segment: str, shell: Shell) -> list[str]:
+    """The words of one command: the program name without its folder, then the arguments.
+
+    Leaves out what can come before the program (``VAR=value``, the call operator
+    ``&``) and before a git subcommand (``-C <path>``). Raises ``ValueError`` when a
+    quotation mark has no partner.
+    """
+    if shell == "powershell":
+        lexer = shlex.shlex(segment, posix=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        lexer.escape = "`"
+        tokens = list(lexer)
+    else:
+        tokens = shlex.split(segment)
+    while tokens and (tokens[0] == "&" or _ENV_ASSIGNMENT_PATTERN.match(tokens[0])):
+        tokens = tokens[1:]
+    if not tokens:
+        return []
+
+    program = re.split(r"[\\/]", tokens[0])[-1].lower().removesuffix(".exe")
+    if _PYTHON_PROGRAM_PATTERN.fullmatch(program):
+        program = "python"
+    elif _PIP_PROGRAM_PATTERN.fullmatch(program):
+        program = "pip"
+    args = tokens[1:]
+    if program == "git":
+        while args and args[0].startswith("-"):
+            args = args[2:] if args[0] in _GIT_VALUE_OPTIONS else args[1:]
+    return [program, *args]
 
 
-def _path_is_ephemeral(path_token: str) -> bool:
-    normalized = path_token.replace("\\", "/")
-    safe_roots = (".tmp/", "__pycache__", ".pytest_cache/")
-    return normalized.startswith(safe_roots) or f"/{normalized}".startswith(("/.tmp/", "/__pycache__", "/.pytest_cache/"))
+def _short_flags(args: list[str]) -> str:
+    """The letters of all the short flags: ``-r -fv`` gives ``rfv``."""
+    return "".join(arg[1:] for arg in args if arg.startswith("-") and not arg.startswith("--"))
 
 
-def _classify_rm(tokens: list[str]) -> Decision:
-    if not _looks_like_rm_rf(tokens):
-        return _as_allowed()
-    targets = [token for token in tokens[1:] if not token.startswith("-")]
-    catastrophic = {"/", "~", "."}
-    if any(target in catastrophic for target in targets):
+def _normalize_path(path_token: str) -> str:
+    """*path_token* with ``/`` and with each ``..`` resolved: ``.tmp/../src`` gives ``src``."""
+    return normpath(path_token.replace("\\", "/"))
+
+
+def _path_is_ephemeral(path: str) -> bool:
+    root, _, rest = path.partition("/")
+    return root in {"__pycache__", ".pytest_cache"} or (root == ".tmp" and rest != "")
+
+
+def _classify_recursive_delete(targets: list[str]) -> Decision:
+    paths = [_normalize_path(target) for target in targets]
+    if any(path.lower() in _CATASTROPHIC_TARGETS or _DRIVE_ROOT_PATTERN.fullmatch(path) for path in paths):
         return _as_hard("HARD_RM_RF_CATASTROPHIC")
-    if any(not _path_is_ephemeral(target) for target in targets):
+    if any(not _path_is_ephemeral(path) for path in paths):
         return _as_soft("SOFT_RM_RF_NON_EPHEMERAL")
     return _as_allowed("ALLOW_RM_RF_EPHEMERAL")
 
 
-def _classify_git(tokens: list[str]) -> Decision:
-    if len(tokens) < 2:
+def _classify_rm(tokens: list[str]) -> Decision:
+    if tokens[0] != "rm":
         return _as_allowed()
-    subcmd = tokens[1]
+    args = tokens[1:]
+    flags = _short_flags(args).lower()
+    recursive = "r" in flags or "--recursive" in args
+    force = "f" in flags or "--force" in args
+    if not (recursive and force):
+        return _as_allowed()
+    return _classify_recursive_delete([arg for arg in args if not arg.startswith("-")])
 
-    if subcmd == "reset" and "--hard" in tokens[2:]:
+
+def _classify_remove_item(tokens: list[str]) -> Decision:
+    """PowerShell ``Remove-Item -Recurse``. It needs no ``-Force`` to delete a folder."""
+    if tokens[0] not in _REMOVE_ITEM_PROGRAMS:
+        return _as_allowed()
+    recursive = False
+    targets: list[str] = []
+    args = iter(tokens[1:])
+    for arg in args:
+        if not arg.startswith("-"):
+            targets.extend(part for part in arg.split(",") if part)
+        elif arg.lower() in _REMOVE_ITEM_VALUE_PARAMETERS:
+            next(args, None)
+        elif len(arg) > 1 and "-recurse".startswith(arg.lower()):
+            recursive = True
+    if not recursive:
+        return _as_allowed()
+    if not targets:
+        # The pipeline gives the targets, so the policy cannot read them.
+        return _as_soft("SOFT_RM_RF_NON_EPHEMERAL")
+    return _classify_recursive_delete(targets)
+
+
+def _classify_git(tokens: list[str]) -> Decision:
+    if tokens[0] != "git" or len(tokens) < 2:
+        return _as_allowed()
+    subcmd, args = tokens[1], tokens[2:]
+    flags = _short_flags(args)
+
+    if subcmd in _SOFT_GIT_SUBCOMMANDS:
+        return _as_soft(_SOFT_GIT_SUBCOMMANDS[subcmd])
+
+    if subcmd == "reset" and "--hard" in args:
         return _as_hard("HARD_GIT_RESET_HARD")
 
     if subcmd == "clean":
-        flags = "".join(token.replace("-", "") for token in tokens[2:] if token.startswith("-"))
-        if "f" in flags and "d" in flags:
+        if "d" in flags and ("f" in flags or "--force" in args):
             return _as_hard("HARD_GIT_CLEAN_FD")
+        return _as_soft("SOFT_GIT_CLEAN")
 
     if subcmd == "stash":
-        if len(tokens) >= 3 and tokens[2] == "drop":
-            return _as_soft("SOFT_GIT_STASH_DROP")
-        if len(tokens) >= 3 and tokens[2] == "pop":
-            return _as_soft("SOFT_GIT_STASH_POP")
-        # bare `git stash` (no subcommand, or `git stash push`)
-        if len(tokens) == 2 or (len(tokens) >= 3 and tokens[2] == "push"):
-            return _as_soft("SOFT_GIT_STASH")
-        return _as_allowed()
+        action = args[0] if args else "push"
+        if action in {"list", "show"}:
+            return _as_allowed()
+        return _as_soft({"drop": "SOFT_GIT_STASH_DROP", "pop": "SOFT_GIT_STASH_POP"}.get(action, "SOFT_GIT_STASH"))
 
-    if subcmd == "checkout":
-        return _as_soft("SOFT_GIT_CHECKOUT")
+    if subcmd == "branch":
+        delete = "d" in flags or "--delete" in args
+        force = "f" in flags or "--force" in args
+        if "D" in flags or (delete and force):
+            if "main" in args:
+                return _as_hard("HARD_GIT_BRANCH_DELETE_MAIN")
+            return _as_soft("SOFT_GIT_BRANCH_FORCE_DELETE")
 
-    if subcmd == "switch":
-        return _as_soft("SOFT_GIT_SWITCH")
+    if subcmd == "push":
+        return _classify_git_push(args)
+    return _as_allowed()
 
-    if subcmd == "restore":
-        return _as_soft("SOFT_GIT_RESTORE")
 
-    if subcmd == "rebase":
-        return _as_soft("SOFT_GIT_REBASE")
-
-    if subcmd == "merge":
-        return _as_soft("SOFT_GIT_MERGE")
-
-    if subcmd == "cherry-pick":
-        return _as_soft("SOFT_GIT_CHERRY_PICK")
-
-    if subcmd == "revert":
-        return _as_soft("SOFT_GIT_REVERT")
-
-    if subcmd == "branch" and "-D" in tokens[2:]:
-        args = [token for token in tokens[2:] if token != "-D"]
-        if "main" in args:
-            return _as_hard("HARD_GIT_BRANCH_DELETE_MAIN")
-        return _as_soft("SOFT_GIT_BRANCH_FORCE_DELETE")
-
-    if subcmd != "push":
-        return _as_allowed()
-
-    if "--force" in tokens or "--force-with-lease" in tokens:
+def _classify_git_push(args: list[str]) -> Decision:
+    refs = [arg for arg in args if not arg.startswith("-")][1:]  # the first word is the remote
+    if (
+        "f" in _short_flags(args)
+        or any(arg.startswith("--force") for arg in args)
+        or any(ref.startswith("+") for ref in refs)
+    ):
         return _as_hard("HARD_GIT_PUSH_FORCE")
-
-    refs = [token for token in tokens[2:] if not token.startswith("-")]
-    if len(refs) >= 2 and refs[1] == "main":
+    if refs and refs[0] == "main":
         return _as_hard("HARD_GIT_PUSH_MAIN_DIRECT")
-    for ref in refs[1:]:
-        if ref == ":main" or ref.endswith(":main"):
-            return _as_hard("HARD_GIT_PUSH_MAIN_REFSPEC")
+    if any(ref.rpartition(":")[2].removeprefix("refs/heads/") == "main" for ref in refs):
+        return _as_hard("HARD_GIT_PUSH_MAIN_REFSPEC")
     return _as_allowed()
 
 
 def _classify_gh(tokens: list[str], command: str) -> Decision:
-    if len(tokens) >= 3 and tokens[1] == "pr" and tokens[2] == "merge":
+    if tokens[0] == "gh" and len(tokens) >= 3 and tokens[1] == "pr" and tokens[2] == "merge":
         return _as_hard("HARD_GH_PR_MERGE")
 
-    if len(tokens) >= 3 and tokens[1] == "api":
+    if tokens[0] == "gh" and len(tokens) >= 3 and tokens[1] == "api":
         if any(GH_REST_MERGE_PATTERN.search(token) for token in tokens[2:]):
             return _as_hard("HARD_GH_API_REST_MERGE")
         if "graphql" in tokens[2:] and GRAPHQL_MERGE_MUTATION_PATTERN.search(command):
@@ -150,17 +245,20 @@ def _classify_gh(tokens: list[str], command: str) -> Decision:
 
 
 def _classify_pip(tokens: list[str]) -> Decision:
-    if tokens[0] == "pip" and len(tokens) >= 2 and tokens[1] in {"install", "uninstall"}:
-        return _as_soft("SOFT_PIP_MUTATION")
-    if tokens[0] == "python" and len(tokens) >= 4 and tokens[1:4] == ["-m", "pip", "install"]:
-        return _as_soft("SOFT_PIP_MUTATION")
-    if tokens[0] == "python" and len(tokens) >= 4 and tokens[1:4] == ["-m", "pip", "uninstall"]:
-        return _as_soft("SOFT_PIP_MUTATION")
-    return _as_allowed()
+    if tokens[0] == "pip":
+        args = tokens[1:]
+    elif tokens[0] == "python" and "-m" in tokens and tokens[tokens.index("-m") + 1 :][:1] == ["pip"]:
+        args = tokens[tokens.index("-m") + 2 :]
+    else:
+        return _as_allowed()
+    action = next((arg for arg in args if not arg.startswith("-")), None)
+    return _as_soft("SOFT_PIP_MUTATION") if action in {"install", "uninstall"} else _as_allowed()
 
 
 def _classify_python(tokens: list[str]) -> Decision:
-    if len(tokens) >= 4 and tokens[0] == "python" and tokens[1:3] == ["manage.py", "makemigrations"]:
+    if tokens[0] == "python" and tokens[1:3] == ["manage.py", "makemigrations"]:
+        if {"--check", "--dry-run"} & set(tokens[3:]):
+            return _as_allowed()  # these two write no migration
         return _as_soft("SOFT_DJANGO_MAKEMIGRATIONS")
     return _as_allowed()
 
@@ -187,11 +285,11 @@ def _classify_sql(command: str) -> Decision:
     return _as_allowed()
 
 
-def _classify_tokenized(tokens: list[str], command: str) -> Decision:
+def _classify_tokenized(tokens: list[str], command: str, shell: Shell) -> Decision:
     for classifier in (
         lambda: _classify_git(tokens),
         lambda: _classify_gh(tokens, command),
-        lambda: _classify_rm(tokens),
+        lambda: _classify_remove_item(tokens) if shell == "powershell" else _classify_rm(tokens),
         lambda: _classify_pip(tokens),
         lambda: _classify_python(tokens),
         lambda: _classify_curl(tokens, command),
@@ -204,17 +302,25 @@ def _classify_tokenized(tokens: list[str], command: str) -> Decision:
     return _as_allowed()
 
 
-_SHELL_SPLIT_PATTERN = re.compile(r"\s*(?:\|\||&&|[|;])\s*")
+_SHELL_SPLIT_PATTERN = re.compile(r"\s*(?:\|\||&&|[|;\n])\s*")
+_LINE_CONTINUATION_PATTERNS: dict[Shell, re.Pattern[str]] = {
+    "bash": re.compile(r"\\\r?\n"),
+    "powershell": re.compile(r"`\r?\n"),
+}
 
 
-def _classify_shell_wrapped(command: str) -> Decision:
+def _classify_shell_wrapped(command: str, shell: Shell) -> Decision:
+    command = _LINE_CONTINUATION_PATTERNS[shell].sub(" ", command)
+
     # Fast-path regex checks that need to see the full command string.
     if GRAPHQL_MERGE_MUTATION_PATTERN.search(command) and "gh api graphql" in command:
         return _as_hard("HARD_GH_API_GRAPHQL_MERGE_MUTATION")
     if GH_REST_MERGE_PATTERN.search(command) and "gh api" in command:
         return _as_hard("HARD_GH_API_REST_MERGE")
-    if re.search(r"\bgit\s+push\b.*\b(main|:main)\b", command):
+    if _GIT_PUSH_MAIN_TEXT_PATTERN.search(command):
         return _as_hard("HARD_GIT_PUSH_MAIN_REFSPEC")
+    if _GIT_RESET_HARD_TEXT_PATTERN.search(command):
+        return _as_hard("HARD_GIT_RESET_HARD")
     if re.search(r"\bgh\s+pr\s+merge\b", command):
         return _as_hard("HARD_GH_PR_MERGE")
     if re.search(r"\bcurl\b.*\|\s*(bash|sh)\b", command):
@@ -222,49 +328,28 @@ def _classify_shell_wrapped(command: str) -> Decision:
     if DROP_PATTERN.search(command):
         return _as_hard("HARD_SQL_DROP")
 
-    # git show/cat-file with output redirect overwrites working tree files,
-    # equivalent to `git checkout -- <path>`.
-    if re.search(r"\bgit\s+(show|cat-file)\b.*>", command):
-        return _as_soft("SOFT_GIT_SHOW_REDIRECT")
-
-    # Soft-block pre-pass: catch mutating git ops even when wrapped in shell
-    # composition (`2>&1`, `| head`, redirects). These mirror the argv-based
-    # rules in `_classify_git`, but argv-only matching is bypassed when shlex
-    # tokenizes redirect operators (`2>&1`) as if they were subcommand args.
-    if re.search(r"\bgit\s+stash\b(?!\s+(?:list|show))", command):
-        return _as_soft("SOFT_GIT_STASH")
-    if re.search(r"\bgit\s+checkout\b", command):
-        return _as_soft("SOFT_GIT_CHECKOUT")
-    if re.search(r"\bgit\s+switch\b", command):
-        return _as_soft("SOFT_GIT_SWITCH")
-    if re.search(r"\bgit\s+restore\b", command):
-        return _as_soft("SOFT_GIT_RESTORE")
-    if re.search(r"\bgit\s+reset\b.*\b--hard\b", command):
-        return _as_hard("HARD_GIT_RESET_HARD")
-    if re.search(r"\bgit\s+rebase\b", command):
-        return _as_soft("SOFT_GIT_REBASE")
-    if re.search(r"\bgit\s+merge\b", command):
-        return _as_soft("SOFT_GIT_MERGE")
-    if re.search(r"\bgit\s+cherry-pick\b", command):
-        return _as_soft("SOFT_GIT_CHERRY_PICK")
-    if re.search(r"\bgit\s+revert\b", command):
-        return _as_soft("SOFT_GIT_REVERT")
+    # Soft-block pre-pass on the text: finds a git command that is not at the start
+    # of a segment, for example in `$(...)` or in a script block. A hard block in a
+    # later segment still wins.
+    worst = _as_allowed("ALLOW_SHELL_WRAPPED")
+    if match := _SOFT_GIT_TEXT_PATTERN.search(command):
+        worst = _as_soft(_SOFT_GIT_SUBCOMMANDS[match.group(1)])
+    elif _GIT_STASH_TEXT_PATTERN.search(command):
+        worst = _as_soft("SOFT_GIT_STASH")
 
     # Split on shell metacharacters and classify each segment individually
     # so that `cd foo && git checkout bar` still triggers soft-blocks.
-    worst = _as_allowed("ALLOW_SHELL_WRAPPED")
     for segment in _SHELL_SPLIT_PATTERN.split(command):
         segment = segment.strip()
         if not segment:
             continue
         try:
-            tokens = shlex.split(segment)
+            tokens = _tokenize(segment, shell)
         except ValueError:
             continue
         if not tokens:
             continue
-        tokens = [str(PurePosixPath(token)) if "\\" in token else token for token in tokens]
-        decision = _classify_tokenized(tokens=tokens, command=segment)
+        decision = _classify_tokenized(tokens=tokens, command=segment, shell=shell)
         if decision.classification == Classification.HARD_BLOCK:
             return decision
         if decision.classification == Classification.SOFT_BLOCK and worst.classification == Classification.ALLOWED:
@@ -272,20 +357,21 @@ def _classify_shell_wrapped(command: str) -> Decision:
     return worst
 
 
-def classify_command(command: str) -> Decision:
-    """Classify an input command using argv-first policy matching."""
+def classify_command(command: str, shell: Shell = "bash") -> Decision:
+    """Classify an input command using argv-first policy matching.
 
-    if SHELL_META_PATTERN.search(command):
-        return _classify_shell_wrapped(command)
+    A PowerShell command always gets the check of its text too, because a script
+    block (``if ($x) { ... }``) needs no shell operator.
+    """
+
+    if shell == "powershell" or SHELL_META_PATTERN.search(command):
+        return _classify_shell_wrapped(command, shell)
 
     try:
-        tokens = shlex.split(command)
+        tokens = _tokenize(command, shell)
     except ValueError:
-        return _classify_shell_wrapped(command)
+        return _classify_shell_wrapped(command, shell)
 
     if not tokens:
         return _as_allowed("ALLOW_EMPTY")
-
-    # Normalize obvious path-only refs to avoid false negatives in token matching.
-    tokens = [str(PurePosixPath(token)) if "\\" in token else token for token in tokens]
-    return _classify_tokenized(tokens=tokens, command=command)
+    return _classify_tokenized(tokens=tokens, command=command, shell=shell)

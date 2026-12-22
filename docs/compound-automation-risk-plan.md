@@ -73,7 +73,7 @@ The `safe-runner` wrapper rejects any command matching these patterns before exe
 | `git push <any-remote> HEAD:main` | Alternate refspec for direct main update |
 | `git push <any-remote> refs/heads/*:main` | Explicit ref path to main |
 | `git push <any-remote> :main` | Deletes remote main branch |
-| `git push --force`, `git push --force-with-lease` | Force-push can destroy remote history |
+| `git push --force`, `git push -f`, `git push --force-with-lease`, `git push <any-remote> +<any-ref>` | Force-push can destroy remote history |
 | `git reset --hard` | Destroys uncommitted work |
 | `git clean -fd`, `git clean -fdx` | Deletes untracked/ignored files irreversibly |
 | `gh pr merge` | Merging is a human decision |
@@ -92,7 +92,10 @@ The `safe-runner` wrapper rejects any command matching these patterns before exe
 | `pip install`, `pip uninstall` | Only when task involves dependency changes |
 | `python manage.py makemigrations` | Only when task explicitly requests schema changes |
 | `rm -rf <path>` (outside `.tmp/`, `__pycache__/`, `.pytest_cache/`) | Only with explicit temp-dir allowlist match |
-| `git stash drop`, `git branch -D` | Only for cleanup of automation's own branches |
+| `Remove-Item -Recurse <path>` in PowerShell (outside the same folders) | Only with explicit temp-dir allowlist match |
+| `git stash` (not `list` or `show`), `git branch -D` | Only for cleanup of automation's own branches |
+| `git checkout`, `git checkout-index`, `git switch`, `git restore`, `git clean`, `git rebase`, `git merge`, `git cherry-pick`, `git revert` | Only when the task names the command |
+| `git show`, `git cat-file` | Only when the task names the command. The output can replace a file that has uncommitted work. |
 
 #### Implementation
 

@@ -132,25 +132,19 @@ def test_soft_blocks_git_show_redirect() -> None:
         " > src/chronicle_mapping/pdf_pipeline/line_collector.py"
     )
     assert decision.classification == Classification.SOFT_BLOCK
-    assert decision.reason_code == "SOFT_GIT_SHOW_REDIRECT"
+    assert decision.reason_code == "SOFT_GIT_SHOW"
 
 
 def test_soft_blocks_git_show_redirect_with_ref() -> None:
     decision = classify_command("git show main:README.md > README.md")
     assert decision.classification == Classification.SOFT_BLOCK
-    assert decision.reason_code == "SOFT_GIT_SHOW_REDIRECT"
+    assert decision.reason_code == "SOFT_GIT_SHOW"
 
 
 def test_soft_blocks_git_cat_file_redirect() -> None:
     decision = classify_command("git cat-file blob HEAD:foo.py > foo.py")
     assert decision.classification == Classification.SOFT_BLOCK
-    assert decision.reason_code == "SOFT_GIT_SHOW_REDIRECT"
-
-
-def test_allows_git_show_without_redirect() -> None:
-    """Plain git show (no redirect) is read-only and safe."""
-    decision = classify_command("git show HEAD:src/foo.py")
-    assert decision.classification == Classification.ALLOWED
+    assert decision.reason_code == "SOFT_GIT_SHOW"
 
 
 def test_soft_blocks_git_stash_in_chained_command() -> None:

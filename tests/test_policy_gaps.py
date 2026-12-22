@@ -1,0 +1,130 @@
+"""Commands that passed the policy although a rule names them, and their allowed neighbours."""
+
+import pytest
+
+from compound_runner.safe_runner.policy import Classification, classify_command
+
+SOFT = Classification.SOFT_BLOCK
+HARD = Classification.HARD_BLOCK
+
+
+@pytest.mark.parametrize(
+    ("command", "classification", "reason_code"),
+    [
+        # git show and git cat-file, in each form
+        ("git show HEAD:src/foo.py", SOFT, "SOFT_GIT_SHOW"),
+        ("git show HEAD | head -5", SOFT, "SOFT_GIT_SHOW"),
+        ("git cat-file -p HEAD", SOFT, "SOFT_GIT_SHOW"),
+        # each form of a forced push
+        ("git push -f origin feature", HARD, "HARD_GIT_PUSH_FORCE"),
+        ("git push -uf origin feature", HARD, "HARD_GIT_PUSH_FORCE"),
+        ("git push -f origin feature 2>&1", HARD, "HARD_GIT_PUSH_FORCE"),
+        ("git push --force-with-lease=feature origin feature", HARD, "HARD_GIT_PUSH_FORCE"),
+        ("git push origin +feature", HARD, "HARD_GIT_PUSH_FORCE"),
+        ("git push origin HEAD:refs/heads/main", HARD, "HARD_GIT_PUSH_MAIN_REFSPEC"),
+        # rm with split or long flags
+        ("rm -r -f src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        ("rm -f -R src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        ("rm --recursive --force src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        ("rm -r -f /", HARD, "HARD_RM_RF_CATASTROPHIC"),
+        ("rm -rf ./", HARD, "HARD_RM_RF_CATASTROPHIC"),
+        # a path that leaves the temporary folder
+        ("rm -rf .tmp/../src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        ("rm -rf .tmp/topic/../../src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        ("rm -rf .tmp/..", HARD, "HARD_RM_RF_CATASTROPHIC"),
+        # pip through a path, a version or an option
+        ("venv/Scripts/python.exe -m pip install ruff", SOFT, "SOFT_PIP_MUTATION"),
+        ("venv/Scripts/pip.exe uninstall ruff", SOFT, "SOFT_PIP_MUTATION"),
+        ("python3 -I -m pip install ruff", SOFT, "SOFT_PIP_MUTATION"),
+        ("py -3.12 -m pip install ruff", SOFT, "SOFT_PIP_MUTATION"),
+        ("PIP_NO_INPUT=1 pip install ruff", SOFT, "SOFT_PIP_MUTATION"),
+        # options between git and the subcommand
+        ("git -C ../other checkout main", SOFT, "SOFT_GIT_CHECKOUT"),
+        ("git -C '../my repo' checkout main | head", SOFT, "SOFT_GIT_CHECKOUT"),
+        ("git -c core.pager=cat --no-pager show HEAD", SOFT, "SOFT_GIT_SHOW"),
+        ("git --git-dir ../x/.git --work-tree=../x restore . 2>&1", SOFT, "SOFT_GIT_RESTORE"),
+        ("git -C ../other reset --hard | cat", HARD, "HARD_GIT_RESET_HARD"),
+        ("git -C ../other push --force origin feature", HARD, "HARD_GIT_PUSH_FORCE"),
+        ("git.exe checkout main", SOFT, "SOFT_GIT_CHECKOUT"),
+        # checkout-index without a shell operator
+        ("git checkout-index -a -f", SOFT, "SOFT_GIT_CHECKOUT"),
+        # the other commands that the repository rules forbid
+        ("git clean -f", SOFT, "SOFT_GIT_CLEAN"),
+        ("git clean -f -d", HARD, "HARD_GIT_CLEAN_FD"),
+        ("git stash apply", SOFT, "SOFT_GIT_STASH"),
+        ("git stash clear", SOFT, "SOFT_GIT_STASH"),
+        ("git branch --delete --force topic", SOFT, "SOFT_GIT_BRANCH_FORCE_DELETE"),
+        ("venv/Scripts/python.exe manage.py makemigrations", SOFT, "SOFT_DJANGO_MAKEMIGRATIONS"),
+        # a command on a later line
+        ("cd ../other\nrm -rf src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        ("cd ../other\ngit push -f origin feature", HARD, "HARD_GIT_PUSH_FORCE"),
+        ("rm -r \\\n  -f src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        # a soft block does not hide a later hard block
+        ("git checkout topic && git clean -fd", HARD, "HARD_GIT_CLEAN_FD"),
+    ],
+)
+def test_blocks(command: str, classification: Classification, reason_code: str) -> None:
+    decision = classify_command(command)
+    assert (decision.classification, decision.reason_code) == (classification, reason_code)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push -u origin feature",
+        "git -C ../other status",
+        "git -C ../other log -p -- src/foo.py | head",
+        "git merge-base main HEAD | cat",
+        "git show-ref --heads | cat",
+        "git branch -d topic",
+        "git stash show",
+        "rm -r -f .tmp/topic",
+        "rm -rf .tmp/topic/*",
+        "rm -rf src/../.tmp/topic",
+        "rm -f src/foo.py",
+        "rm --force src/foo.py",
+        "venv/Scripts/python.exe -m pip list",
+        "venv/Scripts/python.exe manage.py makemigrations --check --dry-run",
+        "venv/Scripts/python.exe -m pytest tests -q\nls -la",
+    ],
+)
+def test_allows(command: str) -> None:
+    assert classify_command(command).classification == Classification.ALLOWED
+
+
+@pytest.mark.parametrize(
+    ("command", "classification", "reason_code"),
+    [
+        ("git checkout main", SOFT, "SOFT_GIT_CHECKOUT"),
+        ('& "C:\\Program Files\\Git\\cmd\\git.exe" -C "C:\\my repo" checkout main', SOFT, "SOFT_GIT_CHECKOUT"),
+        ("if ($x) { git restore . }", SOFT, "SOFT_GIT_RESTORE"),
+        ("git status; git push -f origin feature", HARD, "HARD_GIT_PUSH_FORCE"),
+        ("venv\\Scripts\\python.exe -m pip install ruff", SOFT, "SOFT_PIP_MUTATION"),
+        ("Remove-Item -Recurse -Force src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        ("remove-item -r .tmp\\..\\src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        ("Remove-Item -Recurse -Path .tmp\\a,src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        ("Get-ChildItem src | Remove-Item -Recurse", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        ("rm -Recurse -Force C:\\", HARD, "HARD_RM_RF_CATASTROPHIC"),
+        ("Remove-Item -Recurse $HOME", HARD, "HARD_RM_RF_CATASTROPHIC"),
+        ("Remove-Item -Recurse `\n  -Force src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+    ],
+)
+def test_blocks_in_powershell(command: str, classification: Classification, reason_code: str) -> None:
+    decision = classify_command(command, shell="powershell")
+    assert (decision.classification, decision.reason_code) == (classification, reason_code)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Remove-Item -Recurse -Force .tmp\\topic",
+        "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue .tmp\\topic",
+        "Remove-Item -Recurse -Confirm:$false -LiteralPath '.tmp\\topic'",
+        "Remove-Item src\\foo.py",
+        "Get-ChildItem -Recurse src | Select-Object -First 5",
+        "git status && git log --oneline -5",
+        "$env:PYTHONPATH = 'src'; venv\\Scripts\\python.exe -m pytest tests",
+    ],
+)
+def test_allows_in_powershell(command: str) -> None:
+    assert classify_command(command, shell="powershell").classification == Classification.ALLOWED

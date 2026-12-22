@@ -32,7 +32,8 @@ def main() -> int:
     if not command:
         return 0
 
-    decision = classify_command(command)
+    shell = "powershell" if payload.get("tool_name") == "PowerShell" else "bash"
+    decision = classify_command(command, shell)
 
     if decision.classification == Classification.HARD_BLOCK:
         json.dump(
