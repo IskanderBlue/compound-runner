@@ -13,6 +13,9 @@
     # Codex — start-codex.ps1 already passes -C/-s/-a defaults; add prompt
     ..\compound-runner\scripts\compound\run-task.ps1 -Agent codex -AgentArgs '"Refactor the cache layer"'
 
+    # OpenCode - pass prompt or run interactive
+    ..\compound-runner\scripts\compound\run-task.ps1 -Agent opencode -AgentArgs '"Refactor the cache layer"'
+
     # Claude — no start script yet, runs claude directly; -p for non-interactive
     ..\compound-runner\scripts\compound\run-task.ps1 -Agent claude -AgentArgs '-p "Fix bug" --output-format json'
 
@@ -29,7 +32,7 @@
     ..\compound-runner\scripts\compound\run-task.ps1 -Agent amp -LogsRepoRoot C:\my\logs
 
 .PARAMETER Agent
-    Agent name: amp, codex, or claude.
+    Agent name: amp, codex, opencode, or claude.
 
 .PARAMETER AgentArgs
     Arguments forwarded to the agent's start script (or raw command for claude).
@@ -48,7 +51,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("amp", "codex", "claude")]
+    [ValidateSet("amp", "codex", "opencode", "claude")]
     [string]$Agent,
     [string]$TaskFile,
     [string]$AgentArgs,
@@ -143,6 +146,14 @@ switch ($Agent) {
         $startScript = Join-Path $scriptsDir "start-codex.ps1"
         if (-not (Test-Path $startScript)) {
             throw "start-codex.ps1 not found at: $startScript"
+        }
+        & $startScript @agentArgsArray
+        $taskExit = $LASTEXITCODE
+    }
+    "opencode" {
+        $startScript = Join-Path $scriptsDir "start-opencode.ps1"
+        if (-not (Test-Path $startScript)) {
+            throw "start-opencode.ps1 not found at: $startScript"
         }
         & $startScript @agentArgsArray
         $taskExit = $LASTEXITCODE
