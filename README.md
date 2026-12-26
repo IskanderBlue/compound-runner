@@ -97,7 +97,7 @@ Agent-agnostic unattended automation runner with safety guardrails.
 - `gh api repos/*/pulls/*/merge`
 - `gh api graphql` merge mutations (`mergePullRequest`, `enablePullRequestAutoMerge`)
 - `git branch -D main`
-- `rm -rf /`, `rm -rf ~`, `rm -rf .`
+- `rm -r /`, `rm -r ~`, `rm -r ${HOME}`, `rm -r .` (with or without `-f`), and the contents of a root or a home folder (`/*`, `~/*`)
 - `curl ... | bash` / `curl ... | sh`
 - recursive permission broadening (`chmod -R ...`, `icacls ... /grant *:F`)
 - SQL destructive patterns containing `DROP DATABASE` or `DROP SCHEMA`
@@ -108,7 +108,9 @@ Agent-agnostic unattended automation runner with safety guardrails.
 - `python -m pip install ...`
 - `python -m pip uninstall ...`
 - `python manage.py makemigrations ...`
-- `rm -rf <non-ephemeral-path>`
+- `rm -r <non-ephemeral-path>` (with or without `-f`), also behind a prefix (`sudo`, `xargs`), in a group, or in a nested shell
+- `find <non-ephemeral-path>` with `-delete` or `-exec rm`
+- `python -c` with `rmtree`
 - `git stash drop`
 - `git branch -D <non-main-branch>`
 

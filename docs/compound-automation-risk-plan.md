@@ -80,7 +80,7 @@ The `safe-runner` wrapper rejects any command matching these patterns before exe
 | `gh api repos/*/pulls/*/merge` | API path to merge PRs outside `gh pr merge` |
 | `gh api graphql` with merge mutations | GraphQL path to merge PRs outside REST/CLI merge commands. **Requires query-body inspection** — argv parsing alone is insufficient; `safe-runner` must scan the GraphQL query string for `mergePullRequest` and `enablePullRequestAutoMerge` mutation names. |
 | `git branch -D main` | Destructive local branch deletion of primary branch |
-| `rm -rf /`, `rm -rf ~`, `rm -rf .` | Catastrophic recursive delete |
+| `rm -r /`, `rm -r ~`, `rm -r ${HOME}`, `rm -r .` (with or without `-f`), and the contents of a root or a home folder (`/*`, `~/*`) | Catastrophic recursive delete |
 | `DROP DATABASE`, `DROP SCHEMA` (non-ephemeral) | Production data destruction |
 | `curl ... \| bash`, `curl ... \| sh` | Remote code execution |
 | `chmod -R`, `icacls ... /grant *:F` | Broad permission changes |
@@ -91,7 +91,9 @@ The `safe-runner` wrapper rejects any command matching these patterns before exe
 |---------|--------------|
 | `pip install`, `pip uninstall` | Only when task involves dependency changes |
 | `python manage.py makemigrations` | Only when task explicitly requests schema changes |
-| `rm -rf <path>` (outside `.tmp/`, `__pycache__/`, `.pytest_cache/`) | Only with explicit temp-dir allowlist match |
+| `rm -r <path>`, with or without `-f` (outside `.tmp/`, `__pycache__/`, `.pytest_cache/`) | Only with explicit temp-dir allowlist match |
+| `find <path>` with `-delete` or `-exec rm` (outside the same folders) | Only with explicit temp-dir allowlist match |
+| `python -c` with `rmtree` | Only when the task names the command. The policy does not read the path. |
 | `Remove-Item -Recurse <path>` in PowerShell (outside the same folders) | Only with explicit temp-dir allowlist match |
 | `git stash` (not `list` or `show`), `git branch -D` | Only for cleanup of automation's own branches |
 | `git checkout`, `git checkout-index`, `git switch`, `git restore`, `git clean`, `git rebase`, `git merge`, `git cherry-pick`, `git revert` | Only when the task names the command |

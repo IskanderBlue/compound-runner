@@ -138,9 +138,17 @@ def _path_is_ephemeral(path: str) -> bool:
     return root in {"__pycache__", ".pytest_cache"} or (root == ".tmp" and rest != "")
 
 
+def _path_is_catastrophic(path: str) -> bool:
+    """A root or a home folder, or all of its contents: ``/*``, ``~/*``, ``${HOME}``."""
+    if path.endswith("/*"):
+        path = path.removesuffix("/*") or "/"
+    path = re.sub(r"^\$\{([^}]*)\}", r"$\1", path).lower()
+    return path in _CATASTROPHIC_TARGETS or _DRIVE_ROOT_PATTERN.fullmatch(path) is not None
+
+
 def _classify_recursive_delete(targets: list[str]) -> Decision:
     paths = [_normalize_path(target) for target in targets]
-    if any(path.lower() in _CATASTROPHIC_TARGETS or _DRIVE_ROOT_PATTERN.fullmatch(path) for path in paths):
+    if any(_path_is_catastrophic(path) for path in paths):
         return _as_hard("HARD_RM_RF_CATASTROPHIC")
     if any(not _path_is_ephemeral(path) for path in paths):
         return _as_soft("SOFT_RM_RF_NON_EPHEMERAL")
@@ -148,13 +156,11 @@ def _classify_recursive_delete(targets: list[str]) -> Decision:
 
 
 def _classify_rm(tokens: list[str]) -> Decision:
+    """Bash ``rm -r``. Without a terminal it shows no prompt, so it needs no ``-f`` to delete a folder."""
     if tokens[0] != "rm":
         return _as_allowed()
     args = tokens[1:]
-    flags = _short_flags(args).lower()
-    recursive = "r" in flags or "--recursive" in args
-    force = "f" in flags or "--force" in args
-    if not (recursive and force):
+    if "r" not in _short_flags(args).lower() and "--recursive" not in args:
         return _as_allowed()
     return _classify_recursive_delete([arg for arg in args if not arg.startswith("-")])
 
@@ -179,6 +185,114 @@ def _classify_remove_item(tokens: list[str]) -> Decision:
         # The pipeline gives the targets, so the policy cannot read them.
         return _as_soft("SOFT_RM_RF_NON_EPHEMERAL")
     return _classify_recursive_delete(targets)
+
+
+# Words that can come before a command in the same segment.
+_SHELL_KEYWORDS = frozenset({"if", "then", "elif", "else", "while", "until", "do", "!", "{"})
+# Programs that start the command in their arguments.
+_WRAPPER_PROGRAMS = frozenset(
+    {"sudo", "doas", "env", "nohup", "nice", "time", "timeout", "command", "exec", "stdbuf", "xargs"}
+)
+_POSIX_SHELLS = frozenset({"bash", "sh", "zsh", "dash"})
+_POWERSHELLS = frozenset({"powershell", "pwsh"})
+_CMD_DELETE_PROGRAMS = frozenset({"rd", "rmdir", "del", "erase"})
+_WRAPPED_PROGRAMS = (
+    _WRAPPER_PROGRAMS | _POSIX_SHELLS | _POWERSHELLS | _CMD_DELETE_PROGRAMS | {"cmd", "rm", "remove-item", "ri", "find"}
+)
+# The start and the end of each command, which includes a group, a substitution and a
+# script block. In bash, a brace without a space is an expansion: ``.tmp/{a,b}``.
+_COMMAND_POSITION_PATTERNS: dict[Shell, re.Pattern[str]] = {
+    "bash": re.compile(r"[()`&|;\n]|\{(?=\s)|(?<=\s)\}(?=\s|$)"),
+    "powershell": re.compile(r"[(){}&|;\n]"),
+}
+_PYTHON_RMTREE_PATTERN = re.compile(
+    r"""\b(?:python[\d.]*|py)(?:\.exe)?["']?\s[^|;\n]*?-c\b.*\brmtree\b""", re.IGNORECASE | re.DOTALL
+)
+
+
+def _classify_find(args: list[str]) -> Decision:
+    """``find`` with ``-delete`` or ``-exec rm``. A filter can limit it, so it gets no hard block."""
+    executes_rm = any(
+        flag in {"-exec", "-execdir", "-ok", "-okdir"} and re.split(r"[\\/]", program)[-1] == "rm"
+        for flag, program in zip(args, args[1:], strict=False)
+    )
+    if "-delete" not in args and not executes_rm:
+        return _as_allowed()
+    while args and args[0] in {"-H", "-L", "-P"}:
+        args = args[1:]
+    paths = []
+    for arg in args:
+        if arg.startswith("-") or arg in {"(", "!"}:
+            break
+        paths.append(_normalize_path(arg))
+    if paths and all(_path_is_ephemeral(path) for path in paths):
+        return _as_allowed("ALLOW_RM_RF_EPHEMERAL")
+    return _as_soft("SOFT_RM_RF_NON_EPHEMERAL")
+
+
+def _classify_delete_tokens(tokens: list[str], shell: Shell) -> Decision:
+    """Find a recursive delete in one command, also behind a prefix or in a nested shell."""
+    while tokens and tokens[0] in _SHELL_KEYWORDS:
+        tokens = tokens[1:]
+    if not tokens:
+        return _as_allowed()
+    program = re.split(r"[\\/]", tokens[0])[-1].lower().removesuffix(".exe")
+    args = tokens[1:]
+
+    if program in _WRAPPER_PROGRAMS:
+        if program == "xargs":
+            args = [*args, "{}"]  # the input gives more targets, which the policy cannot read
+        for index, arg in enumerate(args):
+            if re.split(r"[\\/]", arg)[-1].lower().removesuffix(".exe") in _WRAPPED_PROGRAMS:
+                return _classify_delete_tokens(args[index:], shell)
+        return _as_allowed()
+
+    if program in _POSIX_SHELLS:
+        for index, arg in enumerate(args[:-1]):
+            if re.fullmatch(r"-[a-z]*c", arg):
+                return classify_command(args[index + 1], "bash")
+        return _as_allowed()
+    if program in _POWERSHELLS:
+        for index, arg in enumerate(args):
+            if len(arg) > 1 and "-command".startswith(arg.lower()):
+                return classify_command(" ".join(args[index + 1 :]), "powershell")
+        return _as_allowed()
+    if program == "cmd":
+        for index, arg in enumerate(args):
+            if arg.lower() in {"/c", "//c", "/k", "//k"}:
+                return _classify_delete_tokens(" ".join(args[index + 1 :]).split(), shell)
+        return _as_allowed()
+
+    if program in _CMD_DELETE_PROGRAMS and any(arg.lower() in {"/s", "//s"} for arg in args):
+        return _classify_recursive_delete([arg for arg in args if not re.fullmatch(r"//?[A-Za-z]", arg)])
+    if program == "find":
+        return _classify_find(args)
+    if program in {"remove-item", "ri"} or shell == "powershell":
+        return _classify_remove_item([program, *args])
+    return _classify_rm([program, *args])
+
+
+def _classify_deletes(command: str, shell: Shell) -> Decision:
+    """Find a recursive delete at each command position in *command*."""
+    command = _LINE_CONTINUATION_PATTERNS[shell].sub(" ", command)
+    worst = _as_allowed()
+    if _PYTHON_RMTREE_PATTERN.search(command):
+        worst = _as_soft("SOFT_RM_RF_NON_EPHEMERAL")
+    # The full command comes first: a split can cut the quoted script of a nested shell.
+    for index, segment in enumerate((command, *_COMMAND_POSITION_PATTERNS[shell].split(command))):
+        try:
+            tokens = _tokenize(segment, shell)
+        except ValueError:
+            # The split cut a quoted string, for example `bash -c "cd x && rm -r src"`.
+            tokens = re.sub("[\"']", "", segment).split()
+        if index == 0 and (not tokens or tokens[0] not in _POSIX_SHELLS | _POWERSHELLS):
+            continue
+        decision = _classify_delete_tokens(tokens, shell)
+        if decision.classification == Classification.HARD_BLOCK:
+            return decision
+        if decision.classification == Classification.SOFT_BLOCK:
+            worst = decision
+    return worst
 
 
 def _classify_git(tokens: list[str]) -> Decision:
@@ -364,6 +478,16 @@ def classify_command(command: str, shell: Shell = "bash") -> Decision:
     block (``if ($x) { ... }``) needs no shell operator.
     """
 
+    decision = _classify_command_text(command, shell)
+    if decision.classification == Classification.HARD_BLOCK:
+        return decision
+    delete = _classify_deletes(command, shell)
+    if delete.classification == Classification.HARD_BLOCK or decision.classification == Classification.ALLOWED:
+        return delete if delete.classification != Classification.ALLOWED else decision
+    return decision
+
+
+def _classify_command_text(command: str, shell: Shell) -> Decision:
     if shell == "powershell" or SHELL_META_PATTERN.search(command):
         return _classify_shell_wrapped(command, shell)
 
