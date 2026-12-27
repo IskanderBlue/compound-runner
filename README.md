@@ -113,6 +113,7 @@ Agent-agnostic unattended automation runner with safety guardrails.
 - `python -c` with `rmtree`
 - `git stash drop`
 - `git branch -D <non-main-branch>`
+- `git push` that does not name each branch (no branch, `HEAD`, a variable, `--all`, `--mirror`, or `--tags` with no branch)
 
 
 ### tail the terminal where run-task.ps1 is running

@@ -29,7 +29,9 @@ class Decision:
     details: str | None = None
 
 
-SHELL_META_PATTERN = re.compile(r"(\|\||&&|[|;><`\n])")
+# A command with one of these can hold more than one command: an operator, a
+# substitution ``$(...)`` or a group ``(...)``.
+SHELL_META_PATTERN = re.compile(r"(\|\||&&|[|;><`\n]|\$\(|^\s*\()")
 GRAPHQL_MERGE_MUTATION_PATTERN = re.compile(
     r"(mergePullRequest|enablePullRequestAutoMerge)",
     re.IGNORECASE,
@@ -66,6 +68,13 @@ _SOFT_GIT_TEXT_PATTERN = re.compile(
 _GIT_STASH_TEXT_PATTERN = re.compile(rf"{_GIT_PREFIX}stash\b(?!\s+(?:list|show)\b)")
 _GIT_RESET_HARD_TEXT_PATTERN = re.compile(rf"{_GIT_PREFIX}reset\b.*--hard\b")
 _GIT_PUSH_MAIN_TEXT_PATTERN = re.compile(rf"{_GIT_PREFIX}push\b.*\bmain\b")
+# A push in the text of a command, with its arguments.
+_GIT_PUSH_TEXT_PATTERN = re.compile(rf"{_GIT_PREFIX}push(?![\w-])([^|;&\n(){{}}]*)")
+# git push options that take the next word as their value.
+_GIT_PUSH_VALUE_OPTIONS = frozenset({"-o", "--push-option", "--repo", "--receive-pack", "--exec"})
+# git push options that send more branches than the command names.
+_GIT_PUSH_ALL_OPTIONS = frozenset({"--all", "--branches", "--mirror"})
+_BRANCH_NAME_PATTERN = re.compile(r"[\w./-]+")
 
 _ENV_ASSIGNMENT_PATTERN = re.compile(r"[A-Za-z_]\w*=")
 _PYTHON_PROGRAM_PATTERN = re.compile(r"python[\d.]*|pythonw|py")
@@ -331,6 +340,36 @@ def _classify_git(tokens: list[str]) -> Decision:
     return _as_allowed()
 
 
+def _push_destination(ref: str) -> str:
+    """The remote branch of a refspec: ``HEAD:refs/heads/topic`` gives ``topic``."""
+    return ref.rpartition(":")[2].removeprefix("refs/").removeprefix("heads/")
+
+
+def _names_only_other_branches(args: list[str]) -> bool:
+    """True when a push names each branch that it changes, and none of them is ``main``.
+
+    A push with no branch, with ``HEAD`` or with a variable can go to ``main``: that
+    depends on the current branch, which the command does not show.
+    """
+    words: list[str] = []
+    is_value = False
+    for arg in args:
+        if arg == "&" or "<" in arg or ">" in arg:  # a redirection ends the arguments of git
+            break
+        if is_value:
+            is_value = False
+        elif arg in _GIT_PUSH_VALUE_OPTIONS:
+            is_value = True
+        elif arg in _GIT_PUSH_ALL_OPTIONS:
+            return False
+        elif not arg.startswith("-"):
+            words.append(arg)
+    destinations = [_push_destination(ref) for ref in words[1:]]  # the first word is the remote
+    return bool(destinations) and all(
+        _BRANCH_NAME_PATTERN.fullmatch(name) and name not in {"HEAD", "main"} for name in destinations
+    )
+
+
 def _classify_git_push(args: list[str]) -> Decision:
     refs = [arg for arg in args if not arg.startswith("-")][1:]  # the first word is the remote
     if (
@@ -341,9 +380,9 @@ def _classify_git_push(args: list[str]) -> Decision:
         return _as_hard("HARD_GIT_PUSH_FORCE")
     if refs and refs[0] == "main":
         return _as_hard("HARD_GIT_PUSH_MAIN_DIRECT")
-    if any(ref.rpartition(":")[2].removeprefix("refs/heads/") == "main" for ref in refs):
+    if any(_push_destination(ref) == "main" for ref in refs):
         return _as_hard("HARD_GIT_PUSH_MAIN_REFSPEC")
-    return _as_allowed()
+    return _as_allowed() if _names_only_other_branches(args) else _as_soft("SOFT_GIT_PUSH_BRANCH_NOT_NAMED")
 
 
 def _classify_gh(tokens: list[str], command: str) -> Decision:
@@ -450,6 +489,11 @@ def _classify_shell_wrapped(command: str, shell: Shell) -> Decision:
         worst = _as_soft(_SOFT_GIT_SUBCOMMANDS[match.group(1)])
     elif _GIT_STASH_TEXT_PATTERN.search(command):
         worst = _as_soft("SOFT_GIT_STASH")
+    elif any(
+        not _names_only_other_branches([word.strip("\"'") for word in match.group(1).split()])
+        for match in _GIT_PUSH_TEXT_PATTERN.finditer(command)
+    ):
+        worst = _as_soft("SOFT_GIT_PUSH_BRANCH_NOT_NAMED")
 
     # Split on shell metacharacters and classify each segment individually
     # so that `cd foo && git checkout bar` still triggers soft-blocks.

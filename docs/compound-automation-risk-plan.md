@@ -97,6 +97,7 @@ The `safe-runner` wrapper rejects any command matching these patterns before exe
 | `Remove-Item -Recurse <path>` in PowerShell (outside the same folders) | Only with explicit temp-dir allowlist match |
 | `git stash` (not `list` or `show`), `git branch -D` | Only for cleanup of automation's own branches |
 | `git checkout`, `git checkout-index`, `git switch`, `git restore`, `git clean`, `git rebase`, `git merge`, `git cherry-pick`, `git revert` | Only when the task names the command |
+| `git push` that does not name each branch (no branch, `HEAD`, a variable, `--all`, `--mirror`, or `--tags` with no branch) | Only when the task names the command. This push can go to `main`. A push that names a branch other than `main` passes. |
 | `git show`, `git cat-file` | Only when the task names the command. The output can replace a file that has uncommitted work. |
 
 #### Implementation
