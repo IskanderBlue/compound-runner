@@ -6,7 +6,6 @@ import json
 import re
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 
 from .learnings_writer import read_explicit_learnings
 from .logs_scan import RunArtifacts

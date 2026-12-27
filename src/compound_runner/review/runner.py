@@ -9,7 +9,7 @@ from pathlib import Path
 
 from compound_runner.contradiction_checker.checker import ContradictionChecker, ContradictionReport
 
-from .extract import ExtractionResult, InstructionProposal, external_extract, heuristic_extract
+from .extract import InstructionProposal, external_extract, heuristic_extract
 from .logs_scan import ScanCursor, load_scan_cursor, save_scan_cursor, scan_recent_runs
 from .pr import PRResult, build_pr_body, commit_and_push, create_branch, open_draft_pr
 from .update_instructions import ClassifiedProposal, UpdateResult, stage_proposals

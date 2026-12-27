@@ -9,9 +9,7 @@ from pathlib import Path
 import pytest
 
 from compound_runner.review.extract import (
-    ExtractionResult,
     InstructionProposal,
-    Learning,
     _dedupe_proposals,
     _is_noise,
     extract_from_commands_log,
@@ -31,7 +29,7 @@ from compound_runner.review.logs_scan import (
     scan_recent_runs,
 )
 from compound_runner.review.pr import build_pr_body
-from compound_runner.review.runner import CompoundReviewRunner, ReviewResult
+from compound_runner.review.runner import CompoundReviewRunner
 from compound_runner.review.update_instructions import (
     ClassifiedProposal,
     SECTION_MARKER_END,
@@ -211,7 +209,7 @@ def test_extract_from_transcript_heuristic(tmp_path: Path) -> None:
     run = _make_run_artifacts(tmp_path, transcript_path=transcript)
     learnings, proposals = extract_from_transcript(run)
     assert len(learnings) >= 1
-    assert any("ruff" in l.text for l in learnings)
+    assert any("ruff" in learning.text for learning in learnings)
     assert len(proposals) >= 1
 
 
