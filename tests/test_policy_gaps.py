@@ -61,6 +61,23 @@ HARD = Classification.HARD_BLOCK
         ("(rm -rf ${HOME}/*)", HARD, "HARD_RM_RF_CATASTROPHIC"),
         ("rm -rf ${HOME}/topic", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
         ("rm -rf src/*", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        # all the contents of the current folder
+        ("rm -rf *", HARD, "HARD_RM_RF_CATASTROPHIC"),
+        ("rm -rf ./*", HARD, "HARD_RM_RF_CATASTROPHIC"),
+        ("cd src && rm -r *", HARD, "HARD_RM_RF_CATASTROPHIC"),
+        ("rm -rf *.egg-info", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
+        # a wildcard that can match the files of another session in .tmp
+        ("rm -rf .tmp/*", HARD, "HARD_RM_RF_TMP_NOT_NAMED"),
+        ("rm -rf .tmp/topic_*.json", HARD, "HARD_RM_RF_TMP_NOT_NAMED"),
+        ("rm -rf .tmp/topic .tmp/topic_?", HARD, "HARD_RM_RF_TMP_NOT_NAMED"),
+        ("rm -rf .tmp/*/logs", HARD, "HARD_RM_RF_TMP_NOT_NAMED"),
+        ("find .tmp/* -delete", HARD, "HARD_RM_RF_TMP_NOT_NAMED"),
+        # the other deletes in .tmp that the agent must correct
+        ("rm -rf .tmp", HARD, "HARD_RM_RF_TMP_NOT_NAMED"),
+        ("rm -rf .tmp/* src", HARD, "HARD_RM_RF_TMP_NOT_NAMED"),
+        ("rm -rf /c/repo/.tmp/topic", HARD, "HARD_RM_RF_TMP_NOT_NAMED"),
+        ("bash -c 'rm -rf .tmp/*'", HARD, "HARD_RM_RF_TMP_NOT_NAMED"),
+        ("find .tmp -name '*.log' -delete", HARD, "HARD_RM_RF_TMP_NOT_NAMED"),
         # a delete behind a prefix
         ("sudo rm -rf /", HARD, "HARD_RM_RF_CATASTROPHIC"),
         ("sudo -u root rm -r src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
@@ -130,6 +147,12 @@ def test_blocks(command: str, classification: Classification, reason_code: str) 
     assert (decision.classification, decision.reason_code) == (classification, reason_code)
 
 
+def test_tmp_block_tells_the_agent_what_to_do() -> None:
+    details = classify_command("rm -rf .tmp/*").details
+    assert details is not None
+    assert "name each file or folder" in details
+
+
 @pytest.mark.parametrize(
     "command",
     [
@@ -149,6 +172,9 @@ def test_blocks(command: str, classification: Classification, reason_code: str) 
         "git stash show",
         "rm -r -f .tmp/topic",
         "rm -rf .tmp/topic/*",
+        "rm -rf .tmp/topic/*.json",
+        "rm -rf __pycache__/*",
+        "rm .tmp/topic_*.json",
         "rm -rf src/../.tmp/topic",
         "rm -f src/foo.py",
         "rm --force src/foo.py",
@@ -192,6 +218,8 @@ def test_allows(command: str) -> None:
         ("Remove-Item -Recurse $HOME", HARD, "HARD_RM_RF_CATASTROPHIC"),
         ("Remove-Item -Recurse `\n  -Force src", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
         ("Remove-Item -Recurse C:\\*", HARD, "HARD_RM_RF_CATASTROPHIC"),
+        ("Remove-Item -Recurse *", HARD, "HARD_RM_RF_CATASTROPHIC"),
+        ("Remove-Item -Recurse .tmp\\*", HARD, "HARD_RM_RF_TMP_NOT_NAMED"),
         ("Remove-Item -Recurse ${env:USERPROFILE}\\*", HARD, "HARD_RM_RF_CATASTROPHIC"),
         ("if ($x) { Remove-Item -Recurse src }", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),
         ("ls | % {Remove-Item -Recurse $_}", SOFT, "SOFT_RM_RF_NON_EPHEMERAL"),

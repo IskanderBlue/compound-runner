@@ -80,8 +80,16 @@ _ENV_ASSIGNMENT_PATTERN = re.compile(r"[A-Za-z_]\w*=")
 _PYTHON_PROGRAM_PATTERN = re.compile(r"python[\d.]*|pythonw|py")
 _PIP_PROGRAM_PATTERN = re.compile(r"pip[\d.]*")
 
-_CATASTROPHIC_TARGETS = frozenset({"/", "~", ".", "..", "$home", "$env:userprofile"})
+_CATASTROPHIC_TARGETS = frozenset({"/", "~", ".", "..", "*", "$home", "$env:userprofile"})
 _DRIVE_ROOT_PATTERN = re.compile(r"[A-Za-z]:")
+_WILDCARD_PATTERN = re.compile(r"[*?\[]")
+# A delete in .tmp is a hard block and not a soft block: the agent corrects the
+# command from this text, and no person has to answer.
+_TMP_DELETE_HELP = (
+    "Other sessions use .tmp too, so name each file or folder that you made, with a path relative "
+    "to the repository: `rm -rf .tmp/topic .tmp/notes.json`. Do not delete .tmp itself, and do not "
+    "put a wildcard directly below it. `.tmp/topic/*` is permitted. Do not ask the user."
+)
 
 # The names of Remove-Item, and its parameters that take the next word as their value.
 _REMOVE_ITEM_PROGRAMS = frozenset({"remove-item", "rm", "ri", "del", "erase", "rd", "rmdir"})
@@ -143,12 +151,25 @@ def _normalize_path(path_token: str) -> str:
 
 
 def _path_is_ephemeral(path: str) -> bool:
+    """A cache folder, or a named entry of ``.tmp``.
+
+    ``.tmp/*`` and ``.tmp/a_*`` can match the files of another session, so they are
+    not ephemeral. ``.tmp/topic/*`` names its folder, so it is.
+    """
     root, _, rest = path.partition("/")
-    return root in {"__pycache__", ".pytest_cache"} or (root == ".tmp" and rest != "")
+    entry = rest.partition("/")[0]
+    return root in {"__pycache__", ".pytest_cache"} or (
+        root == ".tmp" and entry != "" and _WILDCARD_PATTERN.search(entry) is None
+    )
+
+
+def _path_is_unnamed_tmp(path: str) -> bool:
+    """A path in a ``.tmp`` folder that is not ephemeral: ``.tmp``, ``.tmp/*``, ``C:/repo/.tmp/a``."""
+    return ".tmp" in path.split("/") and not _path_is_ephemeral(path)
 
 
 def _path_is_catastrophic(path: str) -> bool:
-    """A root or a home folder, or all of its contents: ``/*``, ``~/*``, ``${HOME}``."""
+    """A root, a home or the current folder, or all of its contents: ``/*``, ``~/*``, ``*``."""
     if path.endswith("/*"):
         path = path.removesuffix("/*") or "/"
     path = re.sub(r"^\$\{([^}]*)\}", r"$\1", path).lower()
@@ -159,6 +180,8 @@ def _classify_recursive_delete(targets: list[str]) -> Decision:
     paths = [_normalize_path(target) for target in targets]
     if any(_path_is_catastrophic(path) for path in paths):
         return _as_hard("HARD_RM_RF_CATASTROPHIC")
+    if any(_path_is_unnamed_tmp(path) for path in paths):
+        return _as_hard("HARD_RM_RF_TMP_NOT_NAMED", _TMP_DELETE_HELP)
     if any(not _path_is_ephemeral(path) for path in paths):
         return _as_soft("SOFT_RM_RF_NON_EPHEMERAL")
     return _as_allowed("ALLOW_RM_RF_EPHEMERAL")
@@ -220,7 +243,7 @@ _PYTHON_RMTREE_PATTERN = re.compile(
 
 
 def _classify_find(args: list[str]) -> Decision:
-    """``find`` with ``-delete`` or ``-exec rm``. A filter can limit it, so it gets no hard block."""
+    """``find`` with ``-delete`` or ``-exec rm``. A filter can limit it, so only ``.tmp`` gets a hard block."""
     executes_rm = any(
         flag in {"-exec", "-execdir", "-ok", "-okdir"} and re.split(r"[\\/]", program)[-1] == "rm"
         for flag, program in zip(args, args[1:], strict=False)
@@ -236,6 +259,8 @@ def _classify_find(args: list[str]) -> Decision:
         paths.append(_normalize_path(arg))
     if paths and all(_path_is_ephemeral(path) for path in paths):
         return _as_allowed("ALLOW_RM_RF_EPHEMERAL")
+    if any(_path_is_unnamed_tmp(path) for path in paths):
+        return _as_hard("HARD_RM_RF_TMP_NOT_NAMED", _TMP_DELETE_HELP)
     return _as_soft("SOFT_RM_RF_NON_EPHEMERAL")
 
 

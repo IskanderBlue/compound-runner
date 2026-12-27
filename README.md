@@ -97,8 +97,9 @@ Agent-agnostic unattended automation runner with safety guardrails.
 - `gh api repos/*/pulls/*/merge`
 - `gh api graphql` merge mutations (`mergePullRequest`, `enablePullRequestAutoMerge`)
 - `git branch -D main`
-- `rm -r /`, `rm -r ~`, `rm -r ${HOME}`, `rm -r .` (with or without `-f`), and the contents of a root or a home folder (`/*`, `~/*`)
+- `rm -r /`, `rm -r ~`, `rm -r ${HOME}`, `rm -r .` (with or without `-f`), and the contents of a root, a home or the current folder (`/*`, `~/*`, `*`)
 - `curl ... | bash` / `curl ... | sh`
+- `rm -r` or `find -delete` in `.tmp` that does not name its target: `.tmp`, `.tmp/*`, `.tmp/<name>_*`, or an absolute path. The message gives the agent the correct form, so no person has to answer. The policy permits `rm -r .tmp/<folder>` and `rm -r .tmp/<folder>/*`.
 - recursive permission broadening (`chmod -R ...`, `icacls ... /grant *:F`)
 - SQL destructive patterns containing `DROP DATABASE` or `DROP SCHEMA`
 
